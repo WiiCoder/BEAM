@@ -104,7 +104,11 @@ def discover_codex() -> list[dict[str, Any]]:
         # background code review), so no human is attached to prompt — a finished turn
         # is "done", not "needs_input".
         interactive = str(meta.get("source") or "") != "mcp"
-        status = codex_status(path, alive=pid > 0, interactive=interactive)
+        events = tail_jsonl_objects(path, max_lines=200)
+        status = codex_status(events, alive=pid > 0, interactive=interactive)
+        # Time a running turn from its true start (the rollout's task_started) so the GUI
+        # timer is exact and survives a restart, mirroring Claude's statusUpdatedAt.
+        status_changed = codex_turn_started_at(events) if status == "running" else None
         tasks.append(
             discovered_task(
                 tool="codex",
@@ -116,6 +120,7 @@ def discover_codex() -> list[dict[str, Any]]:
                 updated_at=updated,
                 source=str(path),
                 pid=pid,
+                status_changed_at=status_changed,
             )
         )
     return tasks
@@ -335,8 +340,8 @@ def first_codex_user_prompt(path: Path) -> str:
     return ""
 
 
-def codex_status(path: Path, alive: bool, interactive: bool = True) -> str:
-    inferred = infer_codex_status(tail_jsonl_objects(path, max_lines=200))
+def codex_status(events: list[dict[str, Any]], alive: bool, interactive: bool = True) -> str:
+    inferred = infer_codex_status(events)
     if inferred == "failed":
         return inferred
     if not interactive and inferred == "needs_input":
@@ -350,6 +355,26 @@ def codex_status(path: Path, alive: bool, interactive: bool = True) -> str:
         # ended instead of leaving it green for the rest of the activity window.
         return "stale"
     return inferred or "running"
+
+
+def codex_turn_started_at(events: list[dict[str, Any]]) -> datetime | None:
+    """When the current codex turn began — the timestamp of the latest `task_started`.
+
+    A running session's timer should count from the moment the turn started, not from
+    when Beam first happened to poll it (which is poll-quantized and resets on a GUI
+    restart). We scan the tail backwards for the most recent `task_started` — the start
+    of the in-flight turn, since no `task_complete` has closed it yet — and fall back to
+    the latest user submission. None when neither is in the tail window, in which case
+    the GUI keeps its first-observed-running fallback.
+    """
+    for wanted in ("task_started", "user_message"):
+        for obj in reversed(events):
+            if obj.get("type") != "event_msg":
+                continue
+            payload = obj.get("payload")
+            if isinstance(payload, dict) and payload.get("type") == wanted:
+                return parse_time(obj.get("timestamp"))
+    return None
 
 
 def tail_jsonl_objects(path: Path, max_lines: int) -> list[dict[str, Any]]:
@@ -417,9 +442,15 @@ def infer_codex_status(events: list[dict[str, Any]]) -> str:
 
         if payload_type == "message":
             role = payload.get("role")
-            if role == "assistant":
-                return "needs_input"
-            if role == "user":
+            if role in ("assistant", "user"):
+                # A codex turn interleaves assistant text with tool calls and is closed
+                # only by `task_complete`. An assistant `message` is therefore a mid-turn
+                # progress note (a "preamble" before the next tool batch), NOT a prompt
+                # for input — the same text is also logged as an `agent_message`, already
+                # treated as running above. Reading it as needs_input flipped an actively
+                # working session to 等待输入 (and reset its timer) during the seconds codex
+                # paused after a preamble before its next tool call. The genuine
+                # end-of-turn wait is caught by `task_complete` / `turn_aborted` instead.
                 return "running"
             continue
         if payload_type in ("function_call", "function_call_output", "reasoning"):
