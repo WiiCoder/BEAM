@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PYTHON="${BEAM_PYTHON:-}"
+
+if [[ -z "$PYTHON" ]]; then
+  # Probe in order: Apple Silicon brew, Intel brew, then PATH. First hit wins.
+  for candidate in \
+    /opt/homebrew/opt/python@3.13/bin/python3.13 \
+    /usr/local/opt/python@3.13/bin/python3.13 \
+    python3.13 \
+    python3; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      PYTHON="$candidate"
+      break
+    fi
+  done
+  PYTHON="${PYTHON:-python3}"
+fi
+
+PYTHONPATH="$ROOT_DIR${PYTHONPATH:+:$PYTHONPATH}" exec "$PYTHON" -m beam "$@"

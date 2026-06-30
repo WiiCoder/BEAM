@@ -1,0 +1,23 @@
+# Virtualenvs
+.venv/
+.venv-u2/
+
+# py2app build output
+build/
+dist/
+
+# Python caches / bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Packaging metadata
+*.egg-info/
+.eggs/
+
+# Scratch / temporary build assets
+scratch_*
+*.iconset/
+
+# macOS
+.DS_Store
