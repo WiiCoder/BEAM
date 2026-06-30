@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>beam · 分组展示设计方案</title>
+<style>
+  :root {
+    --c-busy: #f59e0b;
+    --c-idle: #22c55e;
+    --c-done: #94a3b8;
+    --c-fail: #ef4444;
+    --c-busy-glow: rgba(245, 158, 11, .45);
+    --c-idle-glow: rgba(34, 197, 94, .45);
+    --c-fail-glow: rgba(239, 68, 68, .5);
+
+    --bg: #ffffff;
+    --panel: #ffffff;
+    --panel-2: #fafaf9;
+    --border: #e7e5e4;
+    --border-2: #f0efed;
+    --text: #1c1917;
+    --text-2: #78716c;
+    --text-3: #a8a29e;
+    --hover: #f5f5f4;
+    --chip: #f0efed;
+    --chip-active: #1c1917;
+    --chip-active-text: #ffffff;
+    --accent: #2563eb;
+    --accent-soft: #eff4ff;
+    --green: #16a34a;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+                 "Helvetica Neue", "Microsoft YaHei", sans-serif;
+    background: #f0efed;
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    font-size: 14px;
+    line-height: 1.45;
+    padding: 40px 20px 80px;
+  }
+
+  .page-head { max-width: 1640px; margin: 0 auto 28px; }
+  .page-head h1 { font-size: 24px; font-weight: 800; letter-spacing: -.3px; }
+  .page-head p { color: var(--text-2); font-size: 13.5px; margin-top: 8px; max-width: 760px; line-height: 1.6; }
+  .page-head .now { display:inline-block; margin-top:10px; font-size:12px; color:var(--text-3); }
+
+  .stage { max-width: 1640px; margin: 0 auto; display: flex; gap: 26px; align-items: flex-start; flex-wrap: wrap; justify-content: center; }
+
+  .col { width: 500px; flex-shrink: 0; }
+  .col-label { display:flex; align-items:baseline; gap:10px; margin-bottom: 12px; padding: 0 4px; }
+  .col-label .tag { font-size: 12px; font-weight: 800; color:#fff; background: var(--text); border-radius: 6px; padding: 2px 9px; letter-spacing:.4px; }
+  .col-label .tag.rec { background: var(--accent); }
+  .col-label h2 { font-size: 16px; font-weight: 700; }
+  .col-label .rec-badge { font-size: 11px; font-weight:700; color: var(--accent); border:1px solid var(--accent); border-radius: 999px; padding: 1px 8px; }
+  .col-desc { font-size: 12.5px; color: var(--text-2); margin: 0 4px 14px; line-height:1.55; min-height: 56px; }
+
+  /* the simulated app window */
+  .win {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.10), 0 2px 8px rgba(0,0,0,.04);
+    overflow: hidden;
+  }
+  .win-bar { height: 38px; display:flex; align-items:center; gap:7px; padding: 0 14px; border-bottom: 1px solid var(--border-2); background: var(--panel-2); }
+  .win-bar i { width:11px; height:11px; border-radius:50%; }
+  .win-bar i:nth-child(1){background:#ff5f57;} .win-bar i:nth-child(2){background:#febc2e;} .win-bar i:nth-child(3){background:#28c840;}
+  .win-bar span { margin-left:8px; font-size:12px; color:var(--text-3); }
+  .list { height: 720px; overflow-y: auto; padding: 8px 12px 40px; position: relative; }
+  .list::-webkit-scrollbar { width: 9px; }
+  .list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 6px; border: 2px solid var(--panel); }
+
+  /* ============ shared card (copied from the real app) ============ */
+  .card { display: flex; gap: 12px; padding: 12px; border-radius: 10px; cursor: pointer; align-items: flex-start; position: relative; transition: background-color .12s ease; }
+  .card:hover { background: var(--hover); }
+  .card + .card { box-shadow: inset 0 1px 0 var(--border-2); }
+  .light { width: 20px; flex-shrink: 0; display: flex; justify-content: center; padding-top: 3px; }
+  .light .bulb { width: 12px; height: 12px; border-radius: 50%; position: relative; }
+  .light .bulb.busy { background: var(--c-busy); box-shadow: 0 0 8px var(--c-busy-glow); }
+  .light .bulb.idle { background: var(--c-idle); box-shadow: 0 0 8px var(--c-idle-glow); }
+  .light .bulb.done { background: var(--c-done); }
+  .light .bulb.fail { background: var(--c-fail); box-shadow: 0 0 9px var(--c-fail-glow); }
+  .light .bulb.fail::after { content: "!"; position: absolute; inset: 0; color: #fff; font-size: 9px; font-weight: 900; display: grid; place-items: center; line-height: 1; }
+  .body { flex: 1; min-width: 0; display: flex; align-items: stretch; gap: 10px; }
+  .card .col-main { flex: 1 1 auto; min-width: 0; }
+  .card .col-side { flex: 0 0 auto; width: 120px; display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; gap: 4px; text-align: right; }
+  .card .col-side .tokens { max-width: 100%; font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .col-side .tokens b { font-weight: 700; color: var(--text); }
+  .card .col-side .tokens .tu { color: var(--text-3); font-weight: 400; }
+  .card .title { font-size: 13.5px; font-weight: 600; color: var(--text); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .card .ident { max-width: 100%; font-size: 11.5px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; overflow: hidden; }
+  .card .ident .cli, .card .ident .proj { font-weight: 600; color: var(--text-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .ident .cli { display: inline-flex; align-items: center; gap: 4px; }
+  .card .ident .cli .logo { width: 12px; height: 12px; display: inline-grid; place-items: center; flex-shrink: 0; }
+  .card .ident .cli .logo svg { width: 100%; height: 100%; display: block; }
+  .card .meta { margin-top: 4px; font-size: 11.5px; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
+  .card .meta .state { font-weight: 600; }
+  .card .meta .state.busy { color: var(--c-busy); } .card .meta .state.idle { color: var(--c-idle); }
+  .card .meta .state.done { color: var(--text-3); } .card .meta .state.fail { color: var(--c-fail); }
+  .card .meta .agents { font-weight: 700; color: var(--c-busy); border: 1px solid var(--c-busy); padding: 0 6px; border-radius: 999px; font-size: 10.5px; line-height: 1.5; }
+
+  /* ============ CURRENT (for reference) ============ */
+  .cur .group { margin-top: 8px; }
+  .cur .group-head { display: flex; align-items: center; gap: 8px; padding: 8px 6px 6px; }
+  .cur .group-head .caret { width: 14px; height: 14px; color: var(--text-3); }
+  .cur .group-head .name { font-size: 12px; font-weight: 700; color: var(--text-2); text-transform: uppercase; letter-spacing: .6px; }
+  .cur .group-head .count { font-size: 11px; color: var(--text-3); background: var(--chip); border-radius: 10px; padding: 1px 8px; font-weight: 600; }
+  .cur .group-head .g-path { flex: 1; min-width: 0; text-align: right; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cur .group-head .g-icon { width: 16px; height: 16px; border-radius: 5px; display: grid; place-items: center; background: var(--chip); color: var(--text-2); }
+  .cur .group-head .g-icon svg { width: 11px; height: 11px; }
+
+  /* ============ VARIANT A — project container card ============ */
+  .va .pgroup {
+    margin-top: 14px; border: 1px solid var(--border); border-radius: 14px;
+    overflow: hidden; background: var(--panel);
+    border-left: 4px solid var(--proj);
+    box-shadow: 0 1px 2px rgba(0,0,0,.03);
+  }
+  .va .pgroup:first-child { margin-top: 4px; }
+  .va .phead {
+    display:flex; align-items:center; gap: 11px; padding: 11px 13px;
+    background: var(--proj-tint); cursor:pointer; position: sticky; top: -8px; z-index: 2;
+    backdrop-filter: blur(6px);
+  }
+  .va .avatar {
+    width: 30px; height: 30px; border-radius: 9px; flex-shrink:0;
+    background: var(--proj); color:#fff; display:grid; place-items:center;
+    font-size: 12.5px; font-weight: 800; letter-spacing: .3px;
+    box-shadow: 0 2px 6px var(--proj-glow);
+  }
+  .va .phead .nm-wrap { flex:1; min-width:0; }
+  .va .phead .nm { font-size: 14.5px; font-weight: 750; color: var(--text); line-height:1.2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .va .phead .pa { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 10.5px; color: var(--text-3); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .va .phead .cnt {
+    flex-shrink:0; font-size: 12px; font-weight: 800; color: var(--proj);
+    background: #fff; border: 1px solid var(--proj-bd); border-radius: 999px;
+    min-width: 24px; text-align:center; padding: 2px 8px; font-variant-numeric: tabular-nums;
+  }
+  .va .pbody { padding: 4px 6px 6px; }
+
+  /* ============ VARIANT B — sticky pill header ============ */
+  .vb .pgroup { margin-top: 6px; }
+  .vb .phead {
+    display:flex; align-items:center; gap: 10px; padding: 8px 10px;
+    position: sticky; top: 0; z-index: 3; cursor:pointer;
+    background: rgba(255,255,255,.86); backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border-2);
+  }
+  .vb .dot { width: 10px; height: 10px; border-radius: 3px; background: var(--proj); flex-shrink:0; box-shadow: 0 0 0 3px var(--proj-tint); }
+  .vb .phead .nm { font-size: 13.5px; font-weight: 750; color: var(--text); flex-shrink:0; }
+  .vb .phead .pa { flex:1; min-width:0; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; color: var(--text-3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .vb .phead .cnt { flex-shrink:0; font-size: 11px; font-weight:700; color:#fff; background: var(--proj); border-radius:999px; padding:1px 8px; font-variant-numeric: tabular-nums; }
+  .vb .pbody { border-left: 2px solid var(--proj-bd); margin-left: 9px; padding-left: 2px; }
+
+  /* ============ VARIANT C — lightweight: dark name + color rail ============ */
+  .vc .pgroup { margin-top: 12px; }
+  .vc .phead { display:flex; align-items:center; gap: 9px; padding: 7px 4px 8px; cursor:pointer; }
+  .vc .chip { width: 22px; height: 22px; border-radius: 7px; flex-shrink:0; background: var(--proj); color:#fff; display:grid; place-items:center; font-size:10.5px; font-weight:800; }
+  .vc .phead .nm { font-size: 14px; font-weight: 700; color: var(--text); flex-shrink:0; }
+  .vc .phead .pa { flex:1; min-width:0; text-align:right; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 10.5px; color: var(--text-3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .vc .phead .cnt { flex-shrink:0; font-size: 11px; font-weight:700; color: var(--text-2); background: var(--chip); border-radius:999px; padding:1px 8px; font-variant-numeric: tabular-nums; }
+  .vc .pbody { border-left: 2.5px solid var(--proj); margin-left: 10px; padding-left: 4px; }
+
+  .caret { width: 13px; height: 13px; color: var(--text-3); flex-shrink:0; }
+</style>
+</head>
+<body>
+  <div class="page-head">
+    <h1>beam · 一级分组（项目）展示方案</h1>
+    <p>问题：当前项目分组头是「小号·灰色·全大写」的标签 + 统一灰色文件夹图标，每个项目长得几乎一样，分组之间也没有边界，滚动时很难一眼定位会话属于哪个项目。下面 3 个方案的共同思路：<b>给每个项目一个专属颜色 + 醒目的项目名</b>，再用容器/粘性头把分组边界做实。最左是现状参照。</p>
+    <span class="now">同一批数据 · 4 个项目 · 在 ~500px 窄面板下渲染（与真实窗口一致）</span>
+  </div>
+
+  <div class="stage" id="stage"></div>
+
+<script>
+  /* ---- sample data (mirrors the real app's shape) ---- */
+  const LOGOS = {
+    claude: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 257"><path fill="#d97757" d="m50.2 170.3l50.4-28.3l.8-2.5l-.8-1.4h-2.5l-8.4-.5l-28.8-.8l-25-1l-24.2-1.3l-6-1.3L0 125.8l.6-3.8l5.1-3.4l7.3.6l16.2 1.1l24.3 1.7l17.6 1l26.1 2.7h4.2l.6-1.7l-1.4-1l-1.1-1l-25.2-17l-27.2-18l-14.3-10.4l-7.7-5.3l-3.9-4.9l-1.7-10.8l7-7.7l9.4.6l2.4.7l9.5 7.3l20.4 15.8L94.8 91.9l3.9 3.2l1.5-1.1l.2-.8l-1.7-2.9L84.2 64.2L68.8 37.6L61.9 26.6l-1.8-6.6c-.6-2.7-1.1-5-1.1-7.8L67 1.4L71.4 0L82 1.4l4.5 3.9l6.6 15.1l10.7 23.8l16.6 32.3l4.9 9.6l2.6 8.9l1 2.7h1.7v-1.6l1.3-18.2l2.5-22.4l2.5-28.8l.8-8.1l4-9.7l8-5.3l6.2 3l5.1 7.3l-.7 4.7l-3 19.8l-6 31l-3.9 20.7h2.3l2.6-2.6l10.5-13.9l17.6-22l7.8-8.8l9.1-9.6l5.8-4.6h11l8.1 12l-3.6 12.5l-11.3 14.4l-9.4 12.2l-13.5 18.1l-8.4 14.5l.8 1.2l2-.2l30.5-6.5l16.5-3l19.6-3.4l8.9 4.2l1 4.2l-3.5 8.6l-21 5.2l-24.6 4.9l-36.7 8.7l-.5.3l.5.6l16.5 1.6l7.1.4h17.3l32.2 2.4l8.4 5.6l5.1 6.8l-.8 5.2l-13 6.6l-17.5-4.1l-40.8-9.7l-14-3.5h-1.9v1.2l11.7 11.4l21.4 19.3l26.8 24.9l1.4 6.2l-3.4 4.9l-3.6-.5l-23.5-17.7l-9.1-8l-20.5-17.3h-1.4v1.8l4.7 6.9l25 37.6l1.3 11.5l-1.8 3.8l-6.5 2.3l-7.1-1.3l-14.6-20.5l-15.1-23.1l-12.2-20.7l-1.5.8l-7.2 77.5l-3.4 4l-7.8 3l-6.5-4.9l-3.4-8l3.4-15.7l4.1-20.5l3.4-16.3l3-20.3l1.8-6.7l-.1-.5l-1.5.2l-15.3 21l-23.3 31.4l-18.4 19.7l-4.4 1.8l-7.6-4l.7-7l4.3-6.3l25.5-32.4l15.4-20.1l9.9-11.6l-.1-1.7h-.6L44 198.1l-12 1.6l-5.2-4.9l.6-8l2.5-2.6l20.4-14z"/></svg>`,
+    codex: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 260"><path d="M239 106a65 65 0 0 0-6-53C219 28 191 16 163 22A66 66 0 0 0 52 45a65 65 0 0 0-43 31c-14 25-11 56 8 77a65 65 0 0 0 6 53c14 25 43 37 70 31a65 65 0 0 0 49 22c28 0 54-18 62-45a65 65 0 0 0 43-32c14-24 11-55-8-76zm-97 136a48 48 0 0 1-31-11l2-1l52-30a9 9 0 0 0 4-7v-73l22 13v60c0 27-22 49-49 49zM37 198a48 48 0 0 1-6-33l2 1l52 30a8 8 0 0 0 8 0l63-36v25l-52 30c-23 13-53 5-66-17zM24 85a48 48 0 0 1 25-21v61a8 8 0 0 0 4 7l63 36l-22 13l-53-30c-23-14-31-43-18-66zm179 42l-63-37l22-12l52 30a49 49 0 0 1-7 88v-61a9 9 0 0 0-4-8zm22-33l-2-1l-51-30a8 8 0 0 0-9 0l-63 36V74l52-30a49 49 0 0 1 72 50zM88 139l-22-13v-60a49 49 0 0 1 80-38l-2 1l-52 30a9 9 0 0 0-4 7zm12-26l28-16l28 16v32l-28 17l-28-17z"/></svg>`,
+    opencode: `<svg viewBox="0 0 240 300" xmlns="http://www.w3.org/2000/svg"><path d="M180 60H60v180h120V60ZM240 300H0V0h240v300Z" fill="#211E1E"/><path d="M180 240H60V120h120v120Z" fill="#CFCECD"/></svg>`,
+  };
+  const TOOL_NAME = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
+
+  const DATA = [
+    { project: "beam", path: "~/Data/workspace/company/beam", sessions: [
+      { src:"claude", state:"busy", statusText:"运行中", title:"重新设计 list 分组的一级展示样式", tokens:"128K", agents:2 },
+      { src:"codex",  state:"idle", statusText:"等待输入", title:"修复 --smoke 把演示数据写进真实 state.json 的隔离问题", tokens:"45K" },
+    ]},
+    { project: "beam", path: "~/Data/workspace/beam", sessions: [
+      { src:"claude", state:"busy", statusText:"运行中", title:"实现 token 用量统计视图与自定义时间区间", tokens:"312K" },
+      { src:"claude", state:"done", statusText:"会话结束", title:"补充 README 的子会话嵌套说明", tokens:"21K" },
+    ]},
+    { project: "company-web", path: "~/Data/workspace/company/web", sessions: [
+      { src:"claude", state:"fail", statusText:"失败", title:"升级 Next.js 15 后构建报错，定位 RSC 边界问题", tokens:"88K" },
+      { src:"codex",  state:"done", statusText:"会话结束", title:"整理首页文案与 SEO meta", tokens:"12K" },
+    ]},
+    { project: "claude-code", path: "~/code/anthropic/claude-code", sessions: [
+      { src:"opencode", state:"idle", statusText:"等待输入", title:"review PR #1284 的 hooks 改动", tokens:"9K" },
+    ]},
+  ];
+
+  /* per-project color (stable hash → palette) */
+  const PALETTE = [
+    { c:"#2563eb", tint:"#eff4ff", bd:"#bfd4ff", glow:"rgba(37,99,235,.35)" },   // blue
+    { c:"#ea580c", tint:"#fff3ec", bd:"#fcd2b8", glow:"rgba(234,88,12,.35)" },   // orange
+    { c:"#16a34a", tint:"#edfaf0", bd:"#bbe8c9", glow:"rgba(22,163,74,.35)" },   // green
+    { c:"#7c3aed", tint:"#f5f0ff", bd:"#d8c6fb", glow:"rgba(124,58,237,.35)" },  // violet
+    { c:"#0d9488", tint:"#eafaf7", bd:"#b6e7df", glow:"rgba(13,148,136,.35)" },  // teal
+    { c:"#db2777", tint:"#fdeef5", bd:"#f8c4dc", glow:"rgba(219,39,119,.35)" },  // pink
+  ];
+  function projColor(name) {
+    let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return PALETTE[h % PALETTE.length];
+  }
+  function initials(name) {
+    const w = name.split(/[-_ ./]+/).filter(Boolean);
+    const s = w.length > 1 ? w[0][0] + w[1][0] : name.slice(0, 2);
+    return s.toUpperCase();
+  }
+  const CARET = `<svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>`;
+  const FOLDER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`;
+
+  function card(s) {
+    const agents = s.agents > 1 ? `<span class="agents">${s.agents} 个 agent</span>` : "";
+    const logo = LOGOS[s.src] ? `<span class="logo">${LOGOS[s.src]}</span>` : "";
+    return `
+      <div class="card">
+        <div class="light"><span class="bulb ${s.state}"></span></div>
+        <div class="body">
+          <div class="col-main">
+            <div class="title">${s.title}</div>
+            <div class="meta"><span class="state ${s.state}">${s.statusText}</span>${agents}</div>
+          </div>
+          <div class="col-side">
+            <div class="ident"><span class="cli">${logo}${TOOL_NAME[s.src]}</span></div>
+            <div class="tokens"><b>${s.tokens}</b> <span class="tu">tokens</span></div>
+          </div>
+        </div>
+      </div>`;
+  }
+  const cards = p => p.sessions.map(card).join("");
+  const styleVars = p => { const c = projColor(p.project);
+    return `--proj:${c.c};--proj-tint:${c.tint};--proj-bd:${c.bd};--proj-glow:${c.glow}`; };
+
+  /* ---- renderers ---- */
+  function renderCurrent() {
+    return DATA.map(p => `
+      <div class="group">
+        <div class="group-head">
+          ${CARET}
+          <span class="g-icon">${FOLDER}</span>
+          <span class="name">${p.project}</span>
+          <span class="g-path">${p.path}</span>
+          <span class="count">${p.sessions.length}</span>
+        </div>
+        <div class="group-body">${cards(p)}</div>
+      </div>`).join("");
+  }
+  function renderA() {
+    return DATA.map(p => `
+      <div class="pgroup" style="${styleVars(p)}">
+        <div class="phead">
+          <span class="avatar">${initials(p.project)}</span>
+          <span class="nm-wrap">
+            <div class="nm">${p.project}</div>
+            <div class="pa">${p.path}</div>
+          </span>
+          <span class="cnt">${p.sessions.length}</span>
+        </div>
+        <div class="pbody">${cards(p)}</div>
+      </div>`).join("");
+  }
+  function renderB() {
+    return DATA.map(p => `
+      <div class="pgroup" style="${styleVars(p)}">
+        <div class="phead">
+          ${CARET}
+          <span class="dot"></span>
+          <span class="nm">${p.project}</span>
+          <span class="pa">${p.path}</span>
+          <span class="cnt">${p.sessions.length}</span>
+        </div>
+        <div class="pbody">${cards(p)}</div>
+      </div>`).join("");
+  }
+  function renderC() {
+    return DATA.map(p => `
+      <div class="pgroup" style="${styleVars(p)}">
+        <div class="phead">
+          ${CARET}
+          <span class="chip">${initials(p.project)}</span>
+          <span class="nm">${p.project}</span>
+          <span class="pa">${p.path}</span>
+          <span class="cnt">${p.sessions.length}</span>
+        </div>
+        <div class="pbody">${cards(p)}</div>
+      </div>`).join("");
+  }
+
+  const COLS = [
+    { cls:"cur", tag:"现状", tagRec:false, title:"当前实现", desc:"参照：小号灰字 + 全大写 + 统一灰文件夹图标，项目之间无边界。", render: renderCurrent },
+    { cls:"va", tag:"方案 A", tagRec:true, title:"项目容器卡片", desc:"每个项目是一张独立容器卡：彩色头像(首字母) + 加粗深色项目名 + 左侧 4px 主题色边 + 浅色主题底。头部粘顶，滚动时项目身份常驻。一眼可辨、边界最强。", render: renderA },
+    { cls:"vb", tag:"方案 B", tagRec:false, title:"粘性分组头", desc:"轻量但分组头粘在顶部，滚到哪个项目的会话，顶部就一直显示该项目名+路径。色块 + 左侧色导轨标识归属。最省空间。", render: renderB },
+    { cls:"vc", tag:"方案 C", tagRec:false, title:"强化标签 + 色导轨", desc:"改动最小：在现状基础上把项目名改为加粗深色(去大写)、加彩色首字母块和左侧色导轨。无容器、无粘性，最贴近现有结构。", render: renderC },
+  ];
+
+  document.getElementById("stage").innerHTML = COLS.map(col => `
+    <div class="col">
+      <div class="col-label">
+        <span class="tag ${col.tagRec ? "rec" : ""}">${col.tag}</span>
+        <h2>${col.title}</h2>
+        ${col.tagRec ? '<span class="rec-badge">推荐</span>' : ""}
+      </div>
+      <div class="col-desc">${col.desc}</div>
+      <div class="win">
+        <div class="win-bar"><i></i><i></i><i></i><span>beam — 520 × 1080</span></div>
+        <div class="list ${col.cls}">${col.render()}</div>
+      </div>
+    </div>`).join("");
+</script>
+</body>
+</html>

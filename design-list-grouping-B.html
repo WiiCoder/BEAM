@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>beam · 方案 B · 粘性分组头</title>
+<style>
+  :root {
+    --c-busy:#f59e0b; --c-idle:#22c55e; --c-done:#94a3b8; --c-fail:#ef4444;
+    --c-busy-glow:rgba(245,158,11,.45); --c-idle-glow:rgba(34,197,94,.45); --c-fail-glow:rgba(239,68,68,.5);
+    --bg:#fff; --panel:#fff; --panel-2:#fafaf9; --border:#e7e5e4; --border-2:#f0efed;
+    --text:#1c1917; --text-2:#78716c; --text-3:#a8a29e; --hover:#f5f5f4;
+    --chip:#f0efed; --accent:#2563eb; --accent-soft:#eff4ff; --green:#16a34a;
+    --rail:#d6d3d1;            /* sub-session tree line (neutral) */
+    --rw:1.5px;               /* tree-line stroke width (trunk + curve share it) */
+    --trunk-x:22px;           /* trunk x — aligned under the parent card's status light */
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body {
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue","Microsoft YaHei",sans-serif;
+    background:#f0efed; color:var(--text); -webkit-font-smoothing:antialiased; font-size:14px; line-height:1.45; padding:40px 20px 80px;
+  }
+  .wrap { max-width:1120px; margin:0 auto; display:flex; gap:32px; align-items:flex-start; flex-wrap:wrap; justify-content:center; }
+  .left { flex:1; min-width:360px; max-width:520px; }
+  .page-head h1 { font-size:23px; font-weight:800; letter-spacing:-.3px; }
+  .page-head p { color:var(--text-2); font-size:13.5px; margin-top:8px; line-height:1.6; }
+
+  .note { margin-top:18px; border:1px solid var(--proj-bd,#bfd4ff); background:var(--accent-soft); border-radius:12px; padding:13px 15px; font-size:12.5px; color:#1e40af; line-height:1.6; }
+  .note b { color:#1e3a8a; }
+
+  .legend { margin-top:18px; border:1px solid var(--border); border-radius:14px; background:#fff; overflow:hidden; }
+  .legend .lh { padding:11px 14px; font-weight:700; font-size:13.5px; border-bottom:1px solid var(--border-2); background:var(--panel-2); }
+  .legend .li { display:flex; gap:13px; padding:14px; align-items:flex-start; }
+  .legend .li + .li { border-top:1px solid var(--border-2); }
+  .legend .swatch { flex-shrink:0; width:124px; }
+  .legend .tx b { font-size:13px; } .legend .tx p { font-size:12px; color:var(--text-2); margin-top:3px; line-height:1.55; }
+
+  .win { border:1px solid var(--border); border-radius:16px; box-shadow:0 10px 40px rgba(0,0,0,.10),0 2px 8px rgba(0,0,0,.04); overflow:hidden; background:#fff; width:520px; flex-shrink:0; }
+  .win-bar { height:38px; display:flex; align-items:center; gap:7px; padding:0 14px; border-bottom:1px solid var(--border-2); background:var(--panel-2); }
+  .win-bar i { width:11px; height:11px; border-radius:50%; }
+  .win-bar i:nth-child(1){background:#ff5f57;} .win-bar i:nth-child(2){background:#febc2e;} .win-bar i:nth-child(3){background:#28c840;}
+  .win-bar span { margin-left:8px; font-size:12px; color:var(--text-3); }
+  .list { height:880px; overflow-y:auto; padding:8px 12px 40px; }
+  .list::-webkit-scrollbar { width:9px; } .list::-webkit-scrollbar-thumb { background:var(--border); border-radius:6px; border:2px solid var(--panel); }
+
+  /* ---- card (from real app) ---- */
+  .card { display:flex; gap:12px; padding:12px; border-radius:10px; cursor:pointer; align-items:flex-start; position:relative; transition:background-color .12s ease; }
+  .card:hover { background:var(--hover); }
+  .card + .card { box-shadow: inset 0 1px 0 var(--border-2); }
+  .light { width:20px; flex-shrink:0; display:flex; justify-content:center; padding-top:3px; }
+  .light .bulb { width:12px; height:12px; border-radius:50%; position:relative; }
+  .light .bulb.busy { background:var(--c-busy); box-shadow:0 0 0 0 var(--c-busy-glow); animation:pulse 1.6s infinite; }
+  .light .bulb.idle { background:var(--c-idle); box-shadow:0 0 8px var(--c-idle-glow); }
+  .light .bulb.done { background:var(--c-done); }
+  .light .bulb.fail { background:var(--c-fail); box-shadow:0 0 9px var(--c-fail-glow); }
+  .light .bulb.fail::after { content:"!"; position:absolute; inset:0; color:#fff; font-size:9px; font-weight:900; display:grid; place-items:center; line-height:1; }
+  @keyframes pulse { 0%{box-shadow:0 0 0 0 var(--c-busy-glow);} 70%{box-shadow:0 0 0 7px rgba(245,158,11,0);} 100%{box-shadow:0 0 0 0 rgba(245,158,11,0);} }
+  .body { flex:1; min-width:0; display:flex; align-items:stretch; gap:10px; }
+  .col-main { flex:1 1 auto; min-width:0; }
+  .col-side { flex:0 0 auto; width:118px; display:flex; flex-direction:column; align-items:flex-end; justify-content:space-between; gap:4px; text-align:right; }
+  .col-side .tokens { max-width:100%; font-size:11.5px; color:var(--text-2); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .col-side .tokens b { font-weight:700; color:var(--text); } .col-side .tokens .tu { color:var(--text-3); font-weight:400; }
+  .card .title { font-size:13.5px; font-weight:600; color:var(--text); line-height:1.4; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .card .ident { max-width:100%; font-size:11.5px; display:flex; align-items:center; justify-content:flex-end; gap:4px; min-width:0; overflow:hidden; }
+  .card .ident .cli { font-weight:600; color:var(--text-2); display:inline-flex; align-items:center; gap:4px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .card .ident .cli .logo { width:12px; height:12px; display:inline-grid; place-items:center; flex-shrink:0; }
+  .card .ident .cli .logo svg { width:100%; height:100%; display:block; }
+  .card .meta { margin-top:5px; font-size:11.5px; color:var(--text-2); display:flex; align-items:center; gap:7px; flex-wrap:wrap; }
+  .card .meta .state { font-weight:600; }
+  .card .meta .state.busy { color:var(--c-busy); } .card .meta .state.idle { color:var(--c-idle); }
+  .card .meta .state.done { color:var(--text-3); } .card .meta .state.fail { color:var(--c-fail); }
+
+  /* sub-agent fan-out chip */
+  .agents { display:inline-flex; align-items:center; gap:5px; font-weight:700; color:#b45309;
+            background:#fff8ec; border:1px solid #fde6c2; padding:1px 8px 1px 6px; border-radius:999px; font-size:10.5px; line-height:1.65; }
+  .agents .mini { display:inline-flex; gap:2px; }
+  .agents .mini i { width:5px; height:5px; border-radius:50%; background:var(--c-busy); animation:pulse2 1.4s infinite; }
+  .agents .mini i:nth-child(2){ animation-delay:.2s; } .agents .mini i:nth-child(3){ animation-delay:.4s; }
+  @keyframes pulse2 { 0%,100%{opacity:.35;} 50%{opacity:1;} }
+  /* sub-session badge */
+  .subs { display:inline-flex; align-items:center; gap:4px; font-weight:700; color:var(--text-2);
+          background:var(--chip); border:1px solid var(--border); padding:1px 7px 1px 6px; border-radius:999px; font-size:10.5px; line-height:1.65; }
+  .subs svg { width:11px; height:11px; }
+  /* the sub-session badge doubles as the expand/collapse toggle */
+  .subs.toggle { cursor:pointer; user-select:none; transition:border-color .12s ease,color .12s ease,background-color .12s ease; }
+  .subs.toggle:hover { border-color:var(--text-3); color:var(--text); background:#e9e7e4; }
+  .subs .tw { width:10px; height:10px; flex-shrink:0; color:var(--text-3); transition:transform .18s ease; }
+  .snode.collapsed .subs .tw { transform:rotate(-90deg); }
+
+  /* ============ VARIANT B — sticky pill header + project rail ============ */
+  .pgroup { margin-top:8px; }
+  .pgroup:first-child { margin-top:2px; }
+  .phead {
+    display:flex; align-items:center; gap:9px; padding:8px 11px;
+    position:sticky; top:0; z-index:3; cursor:pointer;
+    background:var(--proj-tint); border:1px solid var(--proj-bd); border-radius:10px;
+  }
+  .phead .caret { width:13px; height:13px; color:var(--proj); flex-shrink:0; }
+  .phead .nm { font-size:13.5px; font-weight:750; color:var(--text); flex-shrink:0; max-width:48%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .phead .pa { flex:1; min-width:0; font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:11px; color:var(--text-3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .phead .cnt { flex-shrink:0; font-size:11px; font-weight:800; color:#fff; background:var(--proj); border-radius:999px; min-width:20px; text-align:center; padding:1px 8px; font-variant-numeric:tabular-nums; }
+  /* project rail: left color line that bends at the bottom and extends to the right (soft L bracket) */
+  .pbody { margin:3px 0 0 12px; padding:0 0 8px 5px;
+    border-left:2px solid var(--proj-bd); border-bottom:2px solid var(--proj-bd);
+    border-bottom-left-radius:16px; }
+
+  /* ---- nested sub-session subtree: soft rounded tree line (last item stops at the curve) ---- */
+  /* parent (main session) with sub-sessions: a trunk descends from its status light into the subtree */
+  .card.has-children::before {
+    content:""; position:absolute; left:var(--trunk-x); top:26px; bottom:0;
+    width:0; border-left:var(--rw) solid var(--rail);
+  }
+  .subtree { margin-left:var(--trunk-x); }
+  .subtree .card { box-shadow:none; }
+  /* collapsed: hide the children AND the parent's descending trunk (nothing to connect to) */
+  .snode.collapsed .subtree { display:none; }
+  .snode.collapsed .card.has-children::before { display:none; }
+  /* keep the divider between top-level session nodes (cards are no longer adjacent siblings) */
+  .snode + .snode > .card:first-child { box-shadow: inset 0 1px 0 var(--border-2); }
+  .card.sub { --elbow:16px; --r:11px; padding:9px 12px 9px 22px; }
+  /* trunk: same border stroke as the curve (not a filled rect) so widths match exactly;
+     the LAST child's trunk stops where its curve begins */
+  .card.sub::before { content:""; position:absolute; left:0; top:0; bottom:0; width:0; border-left:var(--rw) solid var(--rail); }
+  .card.sub:last-child::before { bottom:auto; height:calc(var(--elbow) - var(--r)); }
+  /* rounded branch: a quarter-circle arc that curves smoothly from the trunk into the card */
+  .card.sub::after {
+    content:""; position:absolute; left:0; top:calc(var(--elbow) - var(--r));
+    width:16px; height:var(--r);
+    border-left:var(--rw) solid var(--rail); border-bottom:var(--rw) solid var(--rail);
+    border-bottom-left-radius:var(--r);
+  }
+  .card.sub .light { padding-top:2px; } .card.sub .light .bulb { width:10px; height:10px; }
+  .card.sub .title { font-size:12.5px; -webkit-line-clamp:1; }
+  .card.sub .childtag { font-size:10px; color:var(--text-3); display:inline-flex; align-items:center; gap:3px; }
+  .card.sub .childtag svg { width:10px; height:10px; }
+  .card.sub .col-side { width:96px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="left">
+      <div class="page-head">
+        <h1>方案 B · 粘性分组头</h1>
+        <p>分组头粘在列表顶部，滚到哪个项目顶部就常驻显示该项目名 + 路径；左侧项目色导轨把会话与项目绑定。下面演示子 agent、子会话两种嵌套，并修正了灰色连接线。</p>
+      </div>
+      <div class="note">
+        <b>本次新增：</b>点击父卡片上的 <b>「N 子会话」徽标</b> 可展开 / 收起其子会话（徽标小箭头会旋转指示）。<b>收起时</b>子会话隐藏，父会话那条向下的竖线也一并隐藏（无可连接对象）。<br>
+        <b>此前调整：</b>子会话连接线为<b>柔和圆角曲线</b>，末项竖干止于弧线起点；父会话状态灯向下引出竖干贯通子树；已移除项目名前易误认成状态灯的颜色方块。
+      </div>
+      <div class="legend">
+        <div class="lh">两种嵌套状态</div>
+        <div class="li">
+          <div class="swatch"><span class="agents"><span class="mini"><i></i><i></i><i></i></span>3 个 agent</span></div>
+          <div class="tx"><b>子 agent（fan-out）</b><p>同会话进程内并行调用，无独立卡片，只有脉动计数。</p></div>
+        </div>
+        <div class="li">
+          <div class="swatch"><span class="subs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>2 子会话</span></div>
+          <div class="tx"><b>子会话（嵌套卡片）</b><p>被调起的独立 CLI，挂在父卡下方的灰色树线上；末项竖线止于肘部。</p></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="win">
+      <div class="win-bar"><i></i><i></i><i></i><span>beam — 会话</span></div>
+      <div class="list" id="list"></div>
+    </div>
+  </div>
+
+<script>
+  const LOGOS = {
+    claude:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 257"><path fill="#d97757" d="m50.2 170.3l50.4-28.3l.8-2.5l-.8-1.4h-2.5l-8.4-.5l-28.8-.8l-25-1l-24.2-1.3l-6-1.3L0 125.8l.6-3.8l5.1-3.4l7.3.6l16.2 1.1l24.3 1.7l17.6 1l26.1 2.7h4.2l.6-1.7l-1.4-1l-1.1-1l-25.2-17l-27.2-18l-14.3-10.4l-7.7-5.3l-3.9-4.9l-1.7-10.8l7-7.7l9.4.6l2.4.7l9.5 7.3l20.4 15.8L94.8 91.9l3.9 3.2l1.5-1.1l.2-.8l-1.7-2.9L84.2 64.2L68.8 37.6L61.9 26.6l-1.8-6.6c-.6-2.7-1.1-5-1.1-7.8L67 1.4L71.4 0L82 1.4l4.5 3.9l6.6 15.1l10.7 23.8l16.6 32.3l4.9 9.6l2.6 8.9l1 2.7h1.7v-1.6l1.3-18.2l2.5-22.4l2.5-28.8l.8-8.1l4-9.7l8-5.3l6.2 3l5.1 7.3l-.7 4.7l-3 19.8l-6 31l-3.9 20.7h2.3l2.6-2.6l10.5-13.9l17.6-22l7.8-8.8l9.1-9.6l5.8-4.6h11l8.1 12l-3.6 12.5l-11.3 14.4l-9.4 12.2l-13.5 18.1l-8.4 14.5l.8 1.2l2-.2l30.5-6.5l16.5-3l19.6-3.4l8.9 4.2l1 4.2l-3.5 8.6l-21 5.2l-24.6 4.9l-36.7 8.7l-.5.3l.5.6l16.5 1.6l7.1.4h17.3l32.2 2.4l8.4 5.6l5.1 6.8l-.8 5.2l-13 6.6l-17.5-4.1l-40.8-9.7l-14-3.5h-1.9v1.2l11.7 11.4l21.4 19.3l26.8 24.9l1.4 6.2l-3.4 4.9l-3.6-.5l-23.5-17.7l-9.1-8l-20.5-17.3h-1.4v1.8l4.7 6.9l25 37.6l1.3 11.5l-1.8 3.8l-6.5 2.3l-7.1-1.3l-14.6-20.5l-15.1-23.1l-12.2-20.7l-1.5.8l-7.2 77.5l-3.4 4l-7.8 3l-6.5-4.9l-3.4-8l3.4-15.7l4.1-20.5l3.4-16.3l3-20.3l1.8-6.7l-.1-.5l-1.5.2l-15.3 21l-23.3 31.4l-18.4 19.7l-4.4 1.8l-7.6-4l.7-7l4.3-6.3l25.5-32.4l15.4-20.1l9.9-11.6l-.1-1.7h-.6L44 198.1l-12 1.6l-5.2-4.9l.6-8l2.5-2.6l20.4-14z"/></svg>`,
+    codex:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 260"><path d="M239 106a65 65 0 0 0-6-53C219 28 191 16 163 22A66 66 0 0 0 52 45a65 65 0 0 0-43 31c-14 25-11 56 8 77a65 65 0 0 0 6 53c14 25 43 37 70 31a65 65 0 0 0 49 22c28 0 54-18 62-45a65 65 0 0 0 43-32c14-24 11-55-8-76zm-97 136a48 48 0 0 1-31-11l2-1l52-30a9 9 0 0 0 4-7v-73l22 13v60c0 27-22 49-49 49zM37 198a48 48 0 0 1-6-33l2 1l52 30a8 8 0 0 0 8 0l63-36v25l-52 30c-23 13-53 5-66-17zM24 85a48 48 0 0 1 25-21v61a8 8 0 0 0 4 7l63 36l-22 13l-53-30c-23-14-31-43-18-66zm179 42l-63-37l22-12l52 30a49 49 0 0 1-7 88v-61a9 9 0 0 0-4-8zm22-33l-2-1l-51-30a8 8 0 0 0-9 0l-63 36V74l52-30a49 49 0 0 1 72 50zM88 139l-22-13v-60a49 49 0 0 1 80-38l-2 1l-52 30a9 9 0 0 0-4 7zm12-26l28-16l28 16v32l-28 17l-28-17z"/></svg>`,
+  };
+  const TOOL_NAME = { claude:"Claude Code", codex:"Codex", opencode:"OpenCode" };
+  const FORK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>`;
+  const ENTER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 10l-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>`;
+  const CARET = `<svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>`;
+
+  const DATA = [
+    { project:"beam", path:"~/Data/workspace/company/beam", sessions:[
+      { src:"claude", state:"busy", statusText:"运行中", title:"重新设计 list 分组的一级展示样式", tokens:"128K", agents:3 },
+      { src:"claude", state:"busy", statusText:"运行中", title:"并行评审 discovery 与 usage 模块", tokens:"96K",
+        children:[ { src:"codex", state:"busy", statusText:"运行中", title:"MCP 后台代码评审", tokens:"18K" } ] },
+    ]},
+    { project:"beam", path:"~/Data/workspace/beam", sessions:[
+      { src:"claude", state:"busy", statusText:"运行中", title:"重构 token 统计与定价配置 UI", tokens:"240K",
+        children:[
+          { src:"codex", state:"busy", statusText:"运行中", title:"评审 usage.py 的边界条件", tokens:"22K" },
+          { src:"codex", state:"done", statusText:"会话结束", title:"校对 README 用量说明（末项·灰线止于肘部）", tokens:"8K" },
+        ] },
+      { src:"codex", state:"idle", statusText:"等待输入", title:"补充 discovery 的 docstring", tokens:"15K" },
+    ]},
+    { project:"company-web", path:"~/Data/workspace/company/web", sessions:[
+      { src:"claude", state:"busy", statusText:"运行中", title:"全站升级 Next.js 15 + RSC 重构", tokens:"188K", agents:4,
+        children:[ { src:"codex", state:"fail", statusText:"失败", title:"构建错误复现与定位（单个子项·末项）", tokens:"31K" } ] },
+      { src:"codex", state:"done", statusText:"会话结束", title:"整理首页文案与 SEO meta", tokens:"12K" },
+    ]},
+  ];
+
+  const PALETTE = [
+    { c:"#2563eb", tint:"#eff4ff", bd:"#bfd4ff", glow:"rgba(37,99,235,.35)" },
+    { c:"#ea580c", tint:"#fff3ec", bd:"#fcd2b8", glow:"rgba(234,88,12,.35)" },
+    { c:"#16a34a", tint:"#edfaf0", bd:"#bbe8c9", glow:"rgba(22,163,74,.35)" },
+    { c:"#7c3aed", tint:"#f5f0ff", bd:"#d8c6fb", glow:"rgba(124,58,237,.35)" },
+    { c:"#0d9488", tint:"#eafaf7", bd:"#b6e7df", glow:"rgba(13,148,136,.35)" },
+    { c:"#db2777", tint:"#fdeef5", bd:"#f8c4dc", glow:"rgba(219,39,119,.35)" },
+  ];
+  function projColor(n){ let h=0; for(const ch of n) h=(h*31+ch.charCodeAt(0))>>>0; return PALETTE[h%PALETTE.length]; }
+
+  function agentsChip(n){ const dots=Array.from({length:Math.min(n,3)},()=>"<i></i>").join(""); return `<span class="agents"><span class="mini">${dots}</span>${n} 个 agent</span>`; }
+  const CHEV = `<svg class="tw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>`;
+  function subsChip(n){ return `<span class="subs toggle" title="展开 / 收起子会话">${FORK}${n} 子会话${CHEV}</span>`; }
+
+  function parentCard(s){
+    const badges = [`<span class="state ${s.state}">${s.statusText}</span>`, (s.agents>1?agentsChip(s.agents):""), (s.children?.length?subsChip(s.children.length):"")].join("");
+    const logo = LOGOS[s.src] ? `<span class="logo">${LOGOS[s.src]}</span>` : "";
+    const rootCls = s.children?.length ? " has-children" : "";
+    return `<div class="card${rootCls}"><div class="light"><span class="bulb ${s.state}"></span></div><div class="body">
+      <div class="col-main"><div class="title">${s.title}</div><div class="meta">${badges}</div></div>
+      <div class="col-side"><div class="ident"><span class="cli">${logo}${TOOL_NAME[s.src]}</span></div><div class="tokens"><b>${s.tokens}</b> <span class="tu">tokens</span></div></div>
+    </div></div>`;
+  }
+  function childCard(s){
+    const logo = LOGOS[s.src] ? `<span class="logo">${LOGOS[s.src]}</span>` : "";
+    return `<div class="card sub"><div class="light"><span class="bulb ${s.state}"></span></div><div class="body">
+      <div class="col-main"><div class="title">${s.title}</div><div class="meta"><span class="state ${s.state}">${s.statusText}</span><span class="childtag">${ENTER}子会话 · 经 MCP 调起</span></div></div>
+      <div class="col-side"><div class="ident"><span class="cli">${logo}${TOOL_NAME[s.src]}</span></div><div class="tokens"><b>${s.tokens}</b> <span class="tu">tokens</span></div></div>
+    </div></div>`;
+  }
+  function sessionBlock(s){
+    let inner = parentCard(s);
+    if (s.children?.length) inner += `<div class="subtree">${s.children.map(childCard).join("")}</div>`;
+    return `<div class="snode">${inner}</div>`;
+  }
+
+  const list = document.getElementById("list");
+  list.innerHTML = DATA.map(p => {
+    const c = projColor(p.project);
+    const total = p.sessions.reduce((n,s)=> n + 1 + (s.children?.length||0), 0);
+    return `<div class="pgroup" style="--proj:${c.c};--proj-tint:${c.tint};--proj-bd:${c.bd};--proj-glow:${c.glow}">
+      <div class="phead">${CARET}<span class="nm">${p.project}</span><span class="pa">${p.path}</span><span class="cnt">${total}</span></div>
+      <div class="pbody">${p.sessions.map(sessionBlock).join("")}</div>
+    </div>`;
+  }).join("");
+
+  // click the 子会话 badge to expand / collapse that session's children
+  list.addEventListener("click", (e) => {
+    const toggle = e.target.closest(".subs.toggle");
+    if (!toggle) return;
+    e.stopPropagation();
+    toggle.closest(".snode")?.classList.toggle("collapsed");
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,1879 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BEAM</title>
+<style>
+  :root {
+    --c-busy: #f59e0b;
+    --c-idle: #22c55e;
+    --c-done: #94a3b8;
+    --c-fail: #ef4444;
+    --c-busy-glow: rgba(245, 158, 11, .45);
+    --c-idle-glow: rgba(34, 197, 94, .45);
+    --c-fail-glow: rgba(239, 68, 68, .5);
+
+    --bg: #ffffff;
+    --panel: #ffffff;
+    --panel-2: #fafaf9;
+    --border: #e7e5e4;
+    --border-2: #f0efed;
+    --text: #1c1917;
+    --text-2: #78716c;
+    --text-3: #a8a29e;
+    --hover: #f5f5f4;
+    --chip: #f0efed;
+    --chip-active: #1c1917;
+    --chip-active-text: #ffffff;
+
+    --accent: #2563eb;
+    --accent-soft: #eff4ff;
+    --green: #16a34a;
+
+    --rail: #d6d3d1;     /* sub-session family tree line (neutral) */
+    --rw: 1.5px;         /* tree-line stroke width (trunk + curve share it) */
+    --trunk-x: 22px;     /* trunk x — aligned under a card's status light */
+
+    /* chart series */
+    --s-input: #3b82f6;
+    --s-output: #22c55e;
+    --s-cwrite: #f59e0b;
+    --s-cread: #8b5cf6;
+    --s-cost: #ef4444;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+                 "Helvetica Neue", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+
+  button { font: inherit; }
+  .app {
+    width: 100%;
+    height: 100vh;
+    min-height: 560px;
+    background: var(--panel);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+
+  header { padding: 16px 18px 12px; flex-shrink: 0; }
+  .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .header-actions { display: flex; gap: 8px; flex-shrink: 0; }
+  .brand { display: flex; align-items: stretch; gap: 10px; min-width: 0; }
+  .brand h1 { font-size: 22px; font-weight: 700; letter-spacing: 0; line-height: 1.12; }
+  .brand .logo {
+    width: 44px; height: 44px; align-self: center; border-radius: 10px; flex-shrink: 0;
+    background: url("data:image/png;base64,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") center / cover no-repeat;
+  }
+  .path {
+    margin-top: 4px; font-size: 11.5px; color: var(--text-3);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .app[data-view="stats"] #toggleEnded { display: none; }
+  #toggleEnded.on { background: var(--chip-active); color: var(--chip-active-text); border-color: var(--chip-active); }
+
+  /* —— views —— */
+  .view { display: none; flex-direction: column; flex: 1; min-height: 0; }
+  .view.show { display: flex; }
+  #view-stats { overflow-y: auto; padding: 16px 16px 96px; gap: 14px; }
+  #view-stats::-webkit-scrollbar, .list::-webkit-scrollbar { width: 9px; }
+  #view-stats::-webkit-scrollbar-thumb, .list::-webkit-scrollbar-thumb {
+    background: var(--border); border-radius: 6px; border: 2px solid var(--panel);
+  }
+  #view-stats::-webkit-scrollbar-thumb:hover, .list::-webkit-scrollbar-thumb:hover { background: var(--text-3); }
+
+  .summary {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px; padding: 0 18px; margin-bottom: 0; flex-shrink: 0;
+  }
+  .stat {
+    min-width: 0; border: 1px solid var(--border); border-radius: 10px;
+    padding: 9px 11px; background: var(--panel-2); cursor: pointer;
+    text-align: left; transition: border-color .15s ease, transform .08s ease;
+  }
+  .stat:hover { border-color: var(--text-3); }
+  .stat:active { transform: scale(.985); }
+  .stat .num { font-size: 19px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .stat .lbl { font-size: 11px; color: var(--text-2); display: flex; align-items: center; gap: 5px; margin-top: 2px; white-space: nowrap; }
+  .stat .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .stat[data-k="busy"] .dot { background: var(--c-busy); }
+  .stat[data-k="idle"] .dot { background: var(--c-idle); }
+  .stat[data-k="done"] .dot { background: var(--c-done); }
+  .stat[data-k="fail"] .dot { background: var(--c-fail); }
+
+  .toolbar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 18px; flex-shrink: 0; flex-wrap: wrap;
+  }
+  .filters { display: flex; gap: 6px; flex: 1; flex-wrap: wrap; }
+  .pill {
+    border: 1px solid var(--border); background: var(--chip);
+    color: var(--text-2); border-radius: 20px; padding: 5px 12px;
+    font-size: 12.5px; cursor: pointer; font-weight: 500;
+    transition: border-color .12s ease, color .12s ease, background-color .12s ease;
+  }
+  .pill:hover { border-color: var(--text-3); color: var(--text); }
+  .pill.active { background: var(--chip-active); color: var(--chip-active-text); border-color: var(--chip-active); }
+  .btn {
+    min-height: 34px; border: 1px solid var(--border); background: var(--panel);
+    color: var(--text); border-radius: 8px; padding: 6px 11px;
+    font-size: 12.5px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px; font-weight: 500;
+    transition: background-color .12s ease, transform .08s ease, border-color .12s ease;
+  }
+  .btn:hover { background: var(--hover); border-color: var(--text-3); }
+  .btn:active { transform: scale(.97); }
+  .btn svg { width: 13px; height: 13px; }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
+
+  .seg {
+    display: flex; gap: 2px; background: var(--chip); border: 1px solid var(--border);
+    border-radius: 8px; padding: 2px;
+  }
+  .seg button {
+    border: none; background: transparent; color: var(--text-2);
+    font-size: 12px; padding: 4px 10px; border-radius: 6px; cursor: pointer;
+    font-weight: 500; display: flex; align-items: center; gap: 5px;
+    transition: color .12s ease, background-color .12s ease;
+  }
+  .seg button svg { width: 13px; height: 13px; }
+  .seg button:hover { color: var(--text); }
+  .seg button.active { background: var(--chip-active); color: var(--chip-active-text); }
+
+  /* —— session list —— */
+  .list { flex: 1; overflow-y: auto; padding: 0 12px 90px; }
+  .group { margin-top: 10px; }
+  .group:first-child { margin-top: 4px; }
+  /* first-level group header: sticky color pill so the project stays visible while scrolling */
+  .group-head {
+    display: flex; align-items: center; gap: 8px; padding: 8px 11px; cursor: pointer; user-select: none;
+    position: sticky; top: 0; z-index: 5;
+    background: var(--proj-tint, var(--panel-2));
+    border: 1px solid var(--proj-bd, var(--border)); border-radius: 10px;
+  }
+  .group-head .caret { width: 13px; height: 13px; color: var(--proj, var(--text-3)); transition: transform .15s ease; flex-shrink: 0; }
+  .group.collapsed .caret { transform: rotate(-90deg); }
+  .group.collapsed .group-body { display: none; }
+  .group-head .name { font-size: 13.5px; font-weight: 750; color: var(--text); flex-shrink: 0; max-width: 52%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-head .g-path { flex: 1; min-width: 0; text-align: right; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-head .count { font-size: 11px; color: #fff; background: var(--proj, var(--text-3)); border-radius: 999px; padding: 1px 8px; font-weight: 800; flex-shrink: 0; font-variant-numeric: tabular-nums; min-width: 20px; text-align: center; }
+  .group-head .g-icon { width: 15px; height: 15px; display: grid; place-items: center; flex-shrink: 0; }
+  .group-head .g-icon.cli-logo svg { width: 100%; height: 100%; display: block; }
+  /* group body: project color rail that bends at the bottom into a soft L bracket */
+  .group-body { margin: 4px 0 0 11px; padding: 0 0 8px 5px;
+    border-left: 2px solid var(--proj-bd, var(--border));
+    border-bottom: 2px solid var(--proj-bd, var(--border));
+    border-bottom-left-radius: 16px; }
+  .card { display: flex; gap: 12px; padding: 12px; border-radius: 10px; cursor: pointer; align-items: flex-start; position: relative; transition: background-color .12s ease; }
+  .card:hover { background: var(--hover); }
+  .card + .card { box-shadow: inset 0 1px 0 var(--border-2); }
+  .light { width: 20px; flex-shrink: 0; display: flex; justify-content: center; padding-top: 3px; }
+  .light .bulb { width: 12px; height: 12px; border-radius: 50%; position: relative; }
+  .light .bulb.busy { background: var(--c-busy); box-shadow: 0 0 0 0 var(--c-busy-glow); animation: pulse 1.6s infinite; }
+  .light .bulb.idle { background: var(--c-idle); box-shadow: 0 0 8px var(--c-idle-glow); }
+  .light .bulb.done { background: var(--c-done); }
+  .light .bulb.fail { background: var(--c-fail); box-shadow: 0 0 9px var(--c-fail-glow); }
+  .light .bulb.fail::after { content: "!"; position: absolute; inset: 0; color: #fff; font-size: 9px; font-weight: 900; display: grid; place-items: center; line-height: 1; }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 var(--c-busy-glow); }
+    70% { box-shadow: 0 0 0 7px rgba(245,158,11,0); }
+    100% { box-shadow: 0 0 0 0 rgba(245,158,11,0); }
+  }
+  .body { flex: 1; min-width: 0; display: flex; align-items: stretch; gap: 10px; }
+  .card .col-main { flex: 1 1 auto; min-width: 0; }
+  .card .col-side { flex: 0 0 auto; width: 132px; display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; gap: 4px; text-align: right; }
+  /* token 用量：占据右列原终端名的位置，K/M 换算，数值加重、单位淡化 */
+  .card .col-side .tokens { max-width: 100%; font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .col-side .tokens b { font-weight: 700; color: var(--text); }
+  .card .col-side .tokens .tu { color: var(--text-3); font-weight: 400; }
+  .card .title { font-size: 13.5px; font-weight: 600; color: var(--text); line-height: 1.4; min-height: 2.8em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .card .ident { max-width: 100%; font-size: 11.5px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; overflow: hidden; }
+  .card .ident .cli, .card .ident .proj { font-weight: 600; color: var(--text-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .ident .cli { display: inline-flex; align-items: center; gap: 4px; }
+  .card .ident .cli .cli-logo-sm { width: 12px; height: 12px; display: inline-grid; place-items: center; flex-shrink: 0; }
+  .card .ident .cli .cli-logo-sm svg { width: 100%; height: 100%; display: block; }
+  .card .col-side .terminal { max-width: 100%; font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .meta { margin-top: 4px; font-size: 11.5px; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
+  .card .meta .state { font-weight: 600; }
+  .card .meta .state.busy { color: var(--c-busy); }
+  /* 运行中会话的响应计时：紧跟状态、等宽数字、低调灰色，避免抢状态灯的视觉 */
+  .card .meta .timer { margin-left: -4px; color: var(--text-3); font-weight: 600; font-variant-numeric: tabular-nums; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; }
+  .card .meta .state.idle { color: var(--c-idle); }
+  .card .meta .state.done { color: var(--text-3); }
+  .card .meta .state.fail { color: var(--c-fail); }
+  /* sub-agent fan-out: count + small pulsing dots (count only — sub-agents have no own card) */
+  .card .meta .agents { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; color: #b45309; background: #fff8ec; border: 1px solid #fde6c2; padding: 1px 8px 1px 6px; border-radius: 999px; font-size: 10.5px; line-height: 1.6; }
+  .card .meta .agents .mini { display: inline-flex; gap: 2px; }
+  .card .meta .agents .mini i { width: 5px; height: 5px; border-radius: 50%; background: var(--c-busy); animation: agentpulse 1.4s infinite; }
+  .card .meta .agents .mini i:nth-child(2) { animation-delay: .2s; }
+  .card .meta .agents .mini i:nth-child(3) { animation-delay: .4s; }
+  @keyframes agentpulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+  /* sub-session badge doubles as the expand/collapse toggle */
+  .card .meta .subs { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: var(--text-2); background: var(--chip); border: 1px solid var(--border); padding: 1px 7px 1px 6px; border-radius: 999px; font-size: 10.5px; line-height: 1.6; cursor: pointer; user-select: none; transition: border-color .12s ease, color .12s ease; }
+  .card .meta .subs:hover { border-color: var(--text-3); color: var(--text); }
+  .card .meta .subs .tw { width: 10px; height: 10px; color: var(--text-3); transition: transform .18s ease; }
+  .snode.collapsed .subs .tw { transform: rotate(-90deg); }
+  .card .meta .tokens { font-weight: 700; color: var(--accent); background: var(--accent-soft); padding: 0 6px; border-radius: 999px; font-size: 10.5px; line-height: 1.5; font-variant-numeric: tabular-nums; cursor: default; }
+  .card .meta .source, .card .meta .terminal { color: var(--text-3); }
+  /* 子会话子树：柔和圆角的家族树线。父卡片状态灯向下引出竖干，每个子会话用四分之一圆弧拐入；
+     末项竖干止于弧线起点；收起时父竖干一并隐藏。 */
+  .subtree { margin-left: var(--trunk-x); }
+  .subtree .card { box-shadow: none; }
+  /* parent (main session) with sub-sessions: trunk descends from its status light */
+  .card.has-children::before { content: ""; position: absolute; left: var(--trunk-x); top: 26px; bottom: 0; width: 0; border-left: var(--rw) solid var(--rail); }
+  .card.sub { --elbow: 21px; --r: 11px; padding-left: 22px; }
+  /* trunk (border, same stroke as the curve) — last child stops where its curve begins */
+  .card.sub::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-left: var(--rw) solid var(--rail); }
+  .card.sub:last-child::before { bottom: auto; height: calc(var(--elbow) - var(--r)); }
+  /* rounded branch: quarter-circle arc curving from the trunk into the card */
+  .card.sub::after { content: ""; position: absolute; left: 0; top: calc(var(--elbow) - var(--r)); width: 16px; height: var(--r);
+    border-left: var(--rw) solid var(--rail); border-bottom: var(--rw) solid var(--rail); border-bottom-left-radius: var(--r); }
+  .card.sub .title { font-size: 12.5px; min-height: 0; -webkit-line-clamp: 1; }
+  /* collapsed session: hide its children and the parent's descending trunk */
+  .snode.collapsed .subtree { display: none; }
+  .snode.collapsed .card.has-children::before { display: none; }
+  /* keep the divider between top-level session nodes (cards no longer adjacent siblings) */
+  .snode + .snode > .card:first-child { box-shadow: inset 0 1px 0 var(--border-2); }
+  .empty { text-align: center; color: var(--text-3); padding: 50px 20px; font-size: 13px; }
+  .empty svg { width: 36px; height: 36px; opacity: .4; margin-bottom: 10px; }
+  .empty .spinner { width: 26px; height: 26px; margin: 0 auto 12px; border: 2.5px solid var(--border); border-top-color: var(--c-busy); border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* —— right-click context menu —— */
+  .ctx-menu { position: fixed; z-index: 200; min-width: 196px; max-width: 280px; padding: 6px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 14px 36px rgba(0,0,0,.18), 0 2px 10px rgba(0,0,0,.08); display: none; }
+  .ctx-menu.show { display: block; }
+  .ctx-menu .ctx-title { font-size: 11px; font-weight: 600; color: var(--text-3); padding: 4px 10px 7px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ctx-menu .ci { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 8px;
+    font-size: 13px; color: var(--text); cursor: pointer; white-space: nowrap; }
+  .ctx-menu .ci:hover { background: var(--hover); }
+  .ctx-menu .ci svg { width: 15px; height: 15px; color: var(--text-2); flex-shrink: 0; }
+  .ctx-menu .ci.has-sub .ci-arrow { margin-left: auto; width: 13px; height: 13px; color: var(--text-3); }
+  .ctx-menu .sep { height: 1px; background: var(--border-2); margin: 5px 6px; }
+  /* submenu (新会话 → Claude / Codex / OpenCode × 普通/权限) */
+  .ctx-sub { position: fixed; z-index: 201; min-width: 172px; padding: 6px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 14px 36px rgba(0,0,0,.18), 0 2px 10px rgba(0,0,0,.08); display: none; }
+  .ctx-sub.show { display: block; }
+  .ctx-sub .ci { display: flex; align-items: center; gap: 10px; padding: 8px 11px; border-radius: 8px;
+    font-size: 13px; color: var(--text); cursor: pointer; white-space: nowrap; }
+  .ctx-sub .ci:hover { background: var(--hover); }
+  .ctx-sub .ci .ci-logo { width: 15px; height: 15px; display: inline-grid; place-items: center; flex-shrink: 0; }
+  .ctx-sub .ci .ci-logo svg { width: 100%; height: 100%; display: block; }
+  .ctx-sub .ci .perm { margin-left: auto; font-size: 10px; font-weight: 700; color: var(--c-busy); }
+
+  /* —— statistics —— */
+  .card-box { border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
+
+  .hero { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px 18px; flex-wrap: wrap; }
+  .hero-left { display: flex; gap: 14px; align-items: flex-start; min-width: 0; }
+  .hero-icon { width: 40px; height: 40px; border-radius: 12px; background: linear-gradient(135deg, #60a5fa, #2563eb); display: grid; place-items: center; color: #fff; flex-shrink: 0; }
+  .hero-icon svg { width: 22px; height: 22px; }
+  .hero-label { font-size: 12.5px; color: var(--text-2); }
+  .hero-num { font-size: 30px; font-weight: 800; letter-spacing: -.5px; font-variant-numeric: tabular-nums; line-height: 1.12; }
+  .hero-approx { font-size: 12px; color: var(--text-3); margin-left: 8px; font-weight: 600; }
+  .hero-right { display: flex; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; flex-shrink: 0; }
+  .hero-kpi { padding: 9px 18px; text-align: left; }
+  .hero-kpi + .hero-kpi { border-left: 1px solid var(--border); }
+  .hero-kpi .k { font-size: 11.5px; color: var(--text-3); display: flex; gap: 5px; align-items: center; }
+  .hero-kpi .k svg { width: 13px; height: 13px; }
+  .hero-kpi .v { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .hero-kpi .v.cost { color: var(--green); }
+
+  .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .metric { border: 1px solid var(--border); border-radius: 12px; padding: 11px 13px; background: var(--panel); }
+  .metric .m-k { font-size: 11.5px; color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+  .metric .m-k svg { width: 13px; height: 13px; color: var(--text-3); }
+  .metric .m-v { font-size: 18px; font-weight: 700; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .hitrate { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; border: 1px solid var(--border); border-radius: 12px; padding: 11px 14px; background: var(--panel); }
+  .hitrate .hr-k { font-size: 12px; color: var(--text-2); white-space: nowrap; }
+  .hitrate .hr-v { font-size: 15px; font-weight: 800; color: var(--green); white-space: nowrap; }
+  .hitrate .hr-track { flex: 1; height: 8px; border-radius: 6px; background: var(--border-2); overflow: hidden; min-width: 60px; }
+  .hitrate .hr-fill { height: 100%; border-radius: 6px; background: linear-gradient(90deg, #34d399, #16a34a); transition: width .3s ease; }
+
+  .chart-card2 { padding: 14px 16px; }
+  .chart-head2 { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+  .chart-head2 .t { font-size: 15px; font-weight: 700; }
+  #usageChart { width: 100%; height: 232px; display: block; cursor: crosshair; }
+  .chart-body2 { position: relative; }
+  .u-legend { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; margin-top: 8px; }
+  .u-legend .lg2 { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); cursor: pointer; border: none; background: none; padding: 2px 4px; user-select: none; }
+  .u-legend .lg2:hover { color: var(--text); }
+  .u-legend .lg2 i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+  .u-legend .lg2.dash i { height: 0; border-top: 2px dashed currentColor; background: none !important; }
+  .u-legend .lg2.off { opacity: .4; text-decoration: line-through; }
+  .range-pick { height: 32px; border: 1px solid var(--border); border-radius: 8px; padding: 0 8px; font: inherit; font-size: 12px; color: var(--text-2); background: var(--panel); cursor: pointer; }
+  .custom-range { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 2px; }
+  .custom-range[hidden] { display: none; }
+  .date-input { height: 32px; border: 1px solid var(--border); border-radius: 8px; padding: 0 8px; font: inherit; font-size: 12px; color: var(--text); background: var(--panel); cursor: pointer; }
+  .date-input:focus { outline: none; border-color: var(--accent); }
+  .cr-sep { color: var(--text-3); font-size: 12px; }
+  .cr-apply { height: 32px; border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 8px; padding: 0 14px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .cr-apply:hover { background: #1d4ed8; border-color: #1d4ed8; }
+
+  .u-tip {
+    position: absolute; pointer-events: none; z-index: 5;
+    background: var(--text); color: #fff; border-radius: 9px; padding: 7px 10px;
+    font-size: 11px; line-height: 1.55; white-space: nowrap;
+    transform: translate(-50%, -100%); opacity: 0; transition: opacity .1s ease;
+    box-shadow: 0 6px 18px rgba(0,0,0,.2);
+  }
+  .u-tip.show { opacity: 1; }
+  .u-tip .tip-time { color: rgba(255,255,255,.65); font-weight: 600; margin-bottom: 4px; }
+  .u-tip .tip-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .u-tip .tip-row span { display: inline-flex; align-items: center; gap: 6px; }
+  .u-tip .tip-row i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .u-tip .tip-row b { font-variant-numeric: tabular-nums; }
+
+  .subnav { display: flex; gap: 6px; align-items: center; }
+  .subnav button { border: none; background: transparent; color: var(--text-3); padding: 9px 15px; border-radius: 10px; font-weight: 600; font-size: 13px; display: flex; align-items: center; gap: 7px; cursor: pointer; transition: background-color .12s ease, color .12s ease; }
+  .subnav button svg { width: 15px; height: 15px; }
+  .subnav button.active { background: var(--accent); color: #fff; box-shadow: 0 4px 12px rgba(37,99,235,.28); }
+  .subnav button:not(.active):hover { color: var(--text); background: var(--hover); }
+
+  .subpanel { display: none; }
+  .subpanel.show { display: block; }
+
+  .filter-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--border-2); }
+  .filter-row select, .filter-row input[type="text"] { height: 36px; border: 1px solid var(--border); border-radius: 9px; padding: 0 10px; font: inherit; font-size: 12.5px; background: var(--panel); color: var(--text); }
+  .filter-row .grow { flex: 1; min-width: 130px; }
+  .icon-btn { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 9px; border: 1px solid var(--border); background: var(--panel); cursor: pointer; color: var(--text-2); }
+  .icon-btn:hover { background: var(--hover); }
+  .icon-btn svg { width: 15px; height: 15px; }
+  .icon-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .icon-btn.primary:hover { background: #1d4ed8; }
+
+  .tbl-wrap { overflow-x: auto; }
+  table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 580px; }
+  .tbl th { text-align: right; color: var(--text-3); font-weight: 500; padding: 11px 12px; font-size: 11.5px; white-space: nowrap; border-bottom: 1px solid var(--border-2); }
+  .tbl th:first-child, .tbl td:first-child { text-align: left; }
+  .tbl td { padding: 13px 12px; border-bottom: 1px solid var(--border-2); white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+  .tbl tbody tr:last-child td { border-bottom: none; }
+  .tbl tbody tr:hover { background: var(--panel-2); }
+  .tbl .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  .tbl .nm { font-weight: 600; color: var(--text); }
+  .tbl .sub { display: block; font-size: 10px; color: var(--text-3); margin-top: 3px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  .tbl .ok { color: var(--green); font-weight: 600; }
+  .tbl .err { color: var(--c-fail); font-weight: 600; }
+  .tbl .muted { color: var(--text-3); }
+
+  .price-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; cursor: pointer; }
+  .price-head .pc-icon { width: 34px; height: 34px; border-radius: 10px; background: #fff7ed; color: #f59e0b; display: grid; place-items: center; border: 1px solid #fde9d2; flex-shrink: 0; }
+  .price-head .pc-icon svg { width: 18px; height: 18px; }
+  .price-head .pc-title { font-weight: 700; }
+  .price-head .pc-sub { font-size: 11.5px; color: var(--text-3); margin-top: 1px; }
+  .price-head .pc-caret { margin-left: auto; transition: transform .15s ease; color: var(--text-3); width: 18px; height: 18px; }
+  .price-card.open .pc-caret { transform: rotate(180deg); }
+  .price-body { display: none; padding: 0 16px 16px; }
+  .price-card.open .price-body { display: block; }
+  .price-note { font-size: 11.5px; color: var(--text-3); margin: 4px 0 10px; }
+  .price-tbl input { width: 78px; text-align: right; border: 1px solid var(--border); border-radius: 7px; padding: 5px 7px; font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .price-tbl input:focus { outline: none; border-color: var(--accent); }
+  .price-actions { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+  .price-actions #priceMsg { font-size: 12px; color: var(--green); }
+
+  .stat-empty { text-align: center; color: var(--text-3); padding: 28px 16px; font-size: 12.5px; }
+  .log-more { display: block; width: calc(100% - 28px); margin: 10px 14px 4px; padding: 9px 0; border: 1px solid var(--border); border-radius: 9px; background: var(--panel); color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  .log-more:hover { background: var(--accent-soft); border-color: var(--accent); }
+  .log-more[hidden] { display: none; }
+
+  /* —— floating capsule tabbar —— */
+  .tabbar {
+    position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%);
+    display: flex; gap: 4px; padding: 5px;
+    background: rgba(255,255,255,.82); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border); border-radius: 999px;
+    box-shadow: 0 12px 32px rgba(0,0,0,.16), 0 2px 8px rgba(0,0,0,.06);
+    z-index: 60;
+  }
+  .tab {
+    border: none; background: transparent; color: var(--text-2);
+    border-radius: 999px; padding: 9px 18px; font-size: 13.5px; font-weight: 600;
+    cursor: pointer; display: flex; align-items: center; gap: 7px;
+    white-space: nowrap; flex-shrink: 0;
+    transition: background-color .15s ease, color .15s ease;
+  }
+  .tab svg { width: 16px; height: 16px; flex-shrink: 0; }
+  .tab.active { background: var(--text); color: #fff; }
+  .tab:not(.active):hover { color: var(--text); }
+
+  /* —— 设置 view —— */
+  .app[data-view="settings"] .toolbar,
+  .app[data-view="settings"] #toggleEnded,
+  .app[data-view="settings"] #refreshBtn { display: none; }
+  #view-settings { overflow-y: auto; padding: 18px 16px 110px; gap: 16px; }
+  .set-group {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 16px 16px 18px; box-shadow: 0 1px 2px rgba(0,0,0,.03);
+  }
+  .set-group + .set-group { margin-top: 14px; }
+  .set-group-title { font-size: 15px; font-weight: 700; }
+  .set-group-sub { font-size: 12px; color: var(--text-3); margin-top: 2px; margin-bottom: 16px; }
+  .set-rows { display: flex; flex-direction: column; gap: 17px; }
+  .set-row-label { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .set-row-name { font-size: 13.5px; font-weight: 600; }
+  .set-row-hint {
+    font-size: 11px; color: var(--text-3); margin-top: 1px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .tool-badge {
+    width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0; padding: 5px;
+    display: grid; place-items: center; background: var(--tb-bg, var(--chip));
+  }
+  .tool-badge svg { width: 100%; height: 100%; display: block; }
+  .set-row-input { display: flex; gap: 7px; align-items: stretch; }
+  .set-input {
+    flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; font: inherit; font-size: 12px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; color: var(--text);
+    background: var(--panel-2); -webkit-user-select: text; user-select: text;
+  }
+  .set-input:focus { outline: none; border-color: var(--accent); background: #fff; }
+  .set-row-input .btn { flex-shrink: 0; }
+  .set-reset { padding: 6px 9px; color: var(--text-2); }
+  .set-reset svg { width: 15px; height: 15px; }
+
+  .term-options { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 9px; }
+  .term-opt {
+    display: flex; align-items: center; gap: 10px; cursor: pointer; text-align: left;
+    border: 1.5px solid var(--border); border-radius: 11px; padding: 11px 13px;
+    background: var(--panel-2); transition: border-color .12s ease, background-color .12s ease;
+  }
+  .term-opt:hover { border-color: var(--text-3); }
+  .term-opt.active { border-color: var(--accent); background: var(--accent-soft); }
+  .term-opt .tcheck {
+    width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--text-3);
+    flex-shrink: 0; display: grid; place-items: center;
+  }
+  .term-opt.active .tcheck { border-color: var(--accent); background: var(--accent); }
+  .term-opt.active .tcheck::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; }
+  .term-opt .tinfo { display: flex; flex-direction: column; min-width: 0; }
+  .term-opt .tname { font-size: 13px; font-weight: 600; }
+  .term-opt .tmeta { font-size: 10.5px; color: var(--text-3); margin-top: 1px; }
+
+  .set-actions { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+  .set-status { font-size: 12px; color: var(--text-2); margin-right: auto; min-width: 0; }
+  .set-status.ok { color: var(--green); }
+  .set-status.err { color: var(--c-fail); }
+
+  footer {
+    flex-shrink: 0; padding: 8px 18px; border-top: 1px solid var(--border-2);
+    font-size: 11px; color: var(--text-3); display: flex; justify-content: space-between;
+    gap: 12px; align-items: center; background: var(--panel-2);
+  }
+  .live { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .live i { width: 6px; height: 6px; border-radius: 50%; background: var(--c-busy); animation: pulse 1.6s infinite; }
+  #lastUpdate { text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  @media (max-width: 540px) {
+    .brand-row { align-items: flex-start; }
+    .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .hero-right { width: 100%; }
+    .hero-kpi { flex: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app" data-view="sessions">
+  <header>
+    <div class="brand-row">
+      <div class="brand">
+        <div class="logo" aria-hidden="true"></div>
+        <div>
+          <h1>BEAM</h1>
+          <div class="path" id="statePath">连接中...</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="btn" id="toggleEnded" title="显示/隐藏已结束的会话">
+          <svg id="toggleEndedIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></svg>
+          <span id="toggleEndedLabel">显示已结束</span>
+        </button>
+        <button class="btn" id="refreshBtn" title="刷新">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7M21 3v6h-6"/></svg>
+          刷新
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ============ 会话 view ============ -->
+  <section class="view view-sessions show" id="view-sessions">
+    <div class="summary">
+      <button class="stat" data-k="idle" data-filter="idle">
+        <div class="num" id="n-idle">0</div>
+        <div class="lbl"><span class="dot"></span>等待输入</div>
+      </button>
+      <button class="stat" data-k="busy" data-filter="busy">
+        <div class="num" id="n-busy">0</div>
+        <div class="lbl"><span class="dot"></span>运行中</div>
+      </button>
+      <button class="stat" data-k="done" data-filter="done">
+        <div class="num" id="n-done">0</div>
+        <div class="lbl"><span class="dot"></span>会话结束</div>
+      </button>
+      <button class="stat" data-k="fail" data-filter="fail">
+        <div class="num" id="n-fail">0</div>
+        <div class="lbl"><span class="dot"></span>失败</div>
+      </button>
+    </div>
+
+    <div class="toolbar">
+      <div class="filters">
+        <button class="pill active" data-filter="all">全部</button>
+        <button class="pill" data-filter="idle">等待</button>
+        <button class="pill" data-filter="busy">运行中</button>
+        <button class="pill" data-filter="done">结束</button>
+        <button class="pill" data-filter="fail">失败</button>
+      </div>
+      <div class="seg" id="groupSeg">
+        <button data-group="cli">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/></svg>
+          按 CLI
+        </button>
+        <button class="active" data-group="project">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          按项目
+        </button>
+      </div>
+    </div>
+
+    <div class="list" id="list"></div>
+  </section>
+
+  <!-- ============ 统计 view ============ -->
+  <section class="view view-stats" id="view-stats">
+    <!-- hero -->
+    <div class="card-box hero">
+      <div class="hero-left">
+        <div class="hero-icon">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L4.5 13.5H11l-1 8.5L19.5 10H13z"/></svg>
+        </div>
+        <div>
+          <div class="hero-label">真实消耗 Tokens</div>
+          <div><span class="hero-num" id="heroTokens">—</span><span class="hero-approx" id="heroApprox"></span></div>
+        </div>
+      </div>
+      <div class="hero-right">
+        <div class="hero-kpi">
+          <div class="k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l2 6 4-12 2 6h6"/></svg>总请求数</div>
+          <div class="v" id="heroReqs">—</div>
+        </div>
+        <div class="hero-kpi">
+          <div class="k">总成本</div>
+          <div class="v cost" id="heroCost">—</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- metric cards -->
+    <div class="metric-grid">
+      <div class="metric">
+        <div class="m-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12l7 7 7-7"/></svg>新增输入</div>
+        <div class="m-v" id="mInput">—</div>
+      </div>
+      <div class="metric">
+        <div class="m-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5M5 12l7-7 7 7"/></svg>Output</div>
+        <div class="m-v" id="mOutput">—</div>
+      </div>
+      <div class="metric">
+        <div class="m-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/></svg>创建</div>
+        <div class="m-v" id="mCacheWrite">—</div>
+      </div>
+      <div class="metric">
+        <div class="m-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="0.5" fill="currentColor"/></svg>命中</div>
+        <div class="m-v" id="mCacheRead">—</div>
+      </div>
+      <div class="hitrate">
+        <span class="hr-k">缓存命中率</span>
+        <div class="hr-track"><div class="hr-fill" id="hitFill" style="width:0%"></div></div>
+        <span class="hr-v" id="hitRate">—</span>
+      </div>
+    </div>
+
+    <!-- usage trend chart -->
+    <div class="card-box chart-card2">
+      <div class="chart-head2">
+        <div class="t">使用趋势</div>
+        <select class="range-pick">
+          <option value="today">当天</option>
+          <option value="week">本周</option>
+          <option value="month">本月</option>
+          <option value="custom">自定义</option>
+        </select>
+      </div>
+      <div class="custom-range" id="customRange" hidden>
+        <input type="date" id="cStart" class="date-input">
+        <span class="cr-sep">至</span>
+        <input type="date" id="cEnd" class="date-input">
+        <button class="cr-apply" id="cApply">应用</button>
+      </div>
+      <div class="chart-body2">
+        <canvas id="usageChart"></canvas>
+        <div class="u-tip" id="usageTip"></div>
+      </div>
+      <div class="u-legend" id="usageLegend"></div>
+    </div>
+
+    <!-- sub navigation -->
+    <div class="subnav">
+      <button class="active" data-stab="log">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M7 12h13M4 12h.01M10 18h10M4 18h.01M4 6h.01"/></svg>
+        请求日志
+      </button>
+      <button data-stab="provider">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l2 5 4-10 2 5h6"/></svg>
+        Provider 统计
+      </button>
+      <button data-stab="model">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 20V9M12 20V4M19 20v-7"/></svg>
+        模型统计
+      </button>
+    </div>
+
+    <!-- 请求日志 -->
+    <div class="card-box subpanel show" data-panel="log">
+      <div class="filter-row">
+        <select id="fApp"><option value="">全部应用</option></select>
+        <select id="fProvider"><option value="">全部</option></select>
+        <input type="text" class="grow" id="fProviderText" placeholder="搜索供应商...">
+        <input type="text" class="grow" id="fModelText" placeholder="搜索模型...">
+        <select class="range-pick" id="fRange">
+          <option value="today">当天</option>
+          <option value="week">本周</option>
+          <option value="month">本月</option>
+          <option value="custom">自定义</option>
+        </select>
+        <button class="icon-btn primary" id="fSearch" title="搜索"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg></button>
+        <button class="icon-btn" id="fClear" title="清除筛选"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr>
+            <th>时间</th><th>供应商</th><th>计费模型</th><th>输入</th><th>输出</th>
+            <th>总成本</th><th>用时/首字</th><th>状态</th><th>来源</th>
+          </tr></thead>
+          <tbody id="logBody"></tbody>
+        </table>
+      </div>
+      <div class="stat-empty" id="logEmpty" hidden>暂无请求记录</div>
+      <button class="log-more" id="logMore" hidden>查看更多</button>
+    </div>
+
+    <!-- Provider 统计 -->
+    <div class="card-box subpanel" data-panel="provider">
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr><th>供应商</th><th>请求数</th><th>Tokens</th><th>成本</th><th>成功率</th><th>平均延迟</th></tr></thead>
+          <tbody id="provBody"></tbody>
+        </table>
+      </div>
+      <div class="stat-empty" id="provEmpty" hidden>暂无数据</div>
+    </div>
+
+    <!-- 模型统计 -->
+    <div class="card-box subpanel" data-panel="model">
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr><th>模型</th><th>请求数</th><th>Tokens</th><th>总成本</th><th>平均成本</th></tr></thead>
+          <tbody id="modelBody"></tbody>
+        </table>
+      </div>
+      <div class="stat-empty" id="modelEmpty" hidden>暂无数据</div>
+    </div>
+
+    <!-- 成本定价 -->
+    <div class="card-box price-card" id="priceCard">
+      <div class="price-head" id="priceHead">
+        <div class="pc-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18M7 6h1v4M16.71 13.88l.7.71-2.82 2.82"/></svg></div>
+        <div>
+          <div class="pc-title">成本定价</div>
+          <div class="pc-sub">管理各模型 Token 计费规则</div>
+        </div>
+        <svg class="pc-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>
+      </div>
+      <div class="price-body" id="priceBody"></div>
+    </div>
+  </section>
+
+  <!-- ============ 设置 view ============ -->
+  <section class="view view-settings" id="view-settings">
+    <div class="set-group">
+      <div class="set-group-title">读取目录</div>
+      <div class="set-group-sub">扫描各工具会话与用量统计的根目录</div>
+      <div class="set-rows" id="setDirs"></div>
+    </div>
+
+    <div class="set-group">
+      <div class="set-group-title">默认终端</div>
+      <div class="set-group-sub">打开项目、新建或恢复会话时使用的终端工具</div>
+      <div class="term-options" id="setTerminals"></div>
+    </div>
+
+    <div class="set-actions">
+      <span class="set-status" id="setStatus"></span>
+      <button class="btn" id="setReload">放弃改动</button>
+      <button class="btn primary" id="setSave">保存设置</button>
+    </div>
+  </section>
+
+  <!-- floating capsule tab -->
+  <nav class="tabbar">
+    <button class="tab active" data-view="sessions">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      会话
+    </button>
+    <button class="tab" data-view="stats">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3v18h18M8 17V9M13 17V5M18 17v-7"/></svg>
+      统计
+    </button>
+    <button class="tab" data-view="settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      设置
+    </button>
+  </nav>
+
+  <footer>
+    <div class="live"><i></i> 实时监控中</div>
+    <div id="lastUpdate">等待连接</div>
+  </footer>
+</div>
+
+<script>
+  const STATE_TEXT = { idle: "等待输入", busy: "运行中", done: "会话结束", fail: "失败" };
+  const STATE_ORDER = { fail: 0, idle: 1, busy: 2, done: 3 };
+  const TOOL_ORDER = ["claude", "codex", "opencode"];
+  const FALLBACK_TOOLS = {
+    claude: { name: "Claude Code", color: "#d97757", abbr: "C", source: "Claude session" },
+    codex: { name: "Codex", color: "#10a37f", abbr: "X", source: "Codex session file" },
+    opencode: { name: "OpenCode", color: "#6366f1", abbr: "O", source: "OpenCode database" },
+  };
+
+  let DATA = [];
+  let TOOLS = FALLBACK_TOOLS;
+  let PROJECTS = {};
+  let activeFilter = "all";
+  let hideEnded = true;   // 默认隐藏已结束（done/stale）的会话
+  let groupMode = "project";
+  let collapsed = new Set();        // collapsed first-level groups (by group id)
+  let subCollapsed = new Set();     // collapsed sub-session subtrees (by parent task id)
+  let connected = false;   // 首次成功拿到快照前，列表区显示"连接中"
+  let refreshTimer = null;
+  let usageTimer = null;
+  let timerTick = null;    // 每秒刷新运行中会话的响应计时
+  let started = false;
+  let loading = false;
+  let usageLoading = false;
+  let lastRenderSignature = "";
+
+  const $ = selector => document.querySelector(selector);
+  const list = $("#list");
+  const app = $(".app");
+  const CARET = `<svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
+  const FOLDER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`;
+  // sub-session badge: fork glyph + collapse chevron
+  const SUBFORK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>`;
+  const SUBCHEV = `<svg class="tw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
+
+  // stable per-group accent color (project name / cli key → palette)
+  const GROUP_PALETTE = [
+    { c:"#2563eb", tint:"#eff4ff", bd:"#bfd4ff", glow:"rgba(37,99,235,.35)" },
+    { c:"#ea580c", tint:"#fff3ec", bd:"#fcd2b8", glow:"rgba(234,88,12,.35)" },
+    { c:"#16a34a", tint:"#edfaf0", bd:"#bbe8c9", glow:"rgba(22,163,74,.35)" },
+    { c:"#7c3aed", tint:"#f5f0ff", bd:"#d8c6fb", glow:"rgba(124,58,237,.35)" },
+    { c:"#0d9488", tint:"#eafaf7", bd:"#b6e7df", glow:"rgba(13,148,136,.35)" },
+    { c:"#db2777", tint:"#fdeef5", bd:"#f8c4dc", glow:"rgba(219,39,119,.35)" },
+  ];
+  function groupColor(kind, key) {
+    const s = `${kind}:${key}`;
+    let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return GROUP_PALETTE[h % GROUP_PALETTE.length];
+  }
+
+  // context-menu icons
+  const IC = {
+    finder: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
+    code: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 9l-4 3 4 3"/><path d="M16 9l4 3-4 3"/><path d="M13 5l-2 14"/></svg>`,
+    term: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>`,
+    resume: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4"/></svg>`,
+    plus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>`,
+    shield: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9.5 12l2 2 3.5-4"/></svg>`,
+  };
+
+  const TOOL_LOGOS = {
+    claude: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 257"><path fill="#d97757" d="m50.228 170.321l50.357-28.257l.843-2.463l-.843-1.361h-2.462l-8.426-.518l-28.775-.778l-24.952-1.037l-24.175-1.296l-6.092-1.297L0 125.796l.583-3.759l5.12-3.434l7.324.648l16.202 1.101l24.304 1.685l17.629 1.037l26.118 2.722h4.148l.583-1.685l-1.426-1.037l-1.101-1.037l-25.147-17.045l-27.22-18.017l-14.258-10.37l-7.713-5.25l-3.888-4.925l-1.685-10.758l7-7.713l9.397.649l2.398.648l9.527 7.323l20.35 15.75L94.817 91.9l3.889 3.24l1.555-1.102l.195-.777l-1.75-2.917l-14.453-26.118l-15.425-26.572l-6.87-11.018l-1.814-6.61c-.648-2.723-1.102-4.991-1.102-7.778l7.972-10.823L71.42 0l10.63 1.426l4.472 3.888l6.61 15.101l10.694 23.786l16.591 32.34l4.861 9.592l2.592 8.879l.973 2.722h1.685v-1.556l1.36-18.211l2.528-22.36l2.463-28.776l.843-8.1l4.018-9.722l7.971-5.25l6.222 2.981l5.12 7.324l-.713 4.73l-3.046 19.768l-5.962 30.98l-3.889 20.739h2.268l2.593-2.593l10.499-13.934l17.628-22.036l7.778-8.749l9.073-9.657l5.833-4.601h11.018l8.1 12.055l-3.628 12.443l-11.342 14.388l-9.398 12.184l-13.48 18.147l-8.426 14.518l.778 1.166l2.01-.194l30.46-6.481l16.462-2.982l19.637-3.37l8.88 4.148l.971 4.213l-3.5 8.62l-20.998 5.184l-24.628 4.926l-36.682 8.685l-.454.324l.519.648l16.526 1.555l7.065.389h17.304l32.21 2.398l8.426 5.574l5.055 6.805l-.843 5.184l-12.962 6.611l-17.498-4.148l-40.83-9.721l-14-3.5h-1.944v1.167l11.666 11.406l21.387 19.314l26.767 24.887l1.36 6.157l-3.434 4.86l-3.63-.518l-23.526-17.693l-9.073-7.972l-20.545-17.304h-1.36v1.814l4.73 6.935l25.017 37.59l1.296 11.536l-1.814 3.76l-6.481 2.268l-7.13-1.297l-14.647-20.544l-15.1-23.138l-12.185-20.739l-1.49.843l-7.194 77.448l-3.37 3.953l-7.778 2.981l-6.48-4.925l-3.436-7.972l3.435-15.749l4.148-20.544l3.37-16.333l3.046-20.285l1.815-6.74l-.13-.454l-1.49.194l-15.295 20.999l-23.267 31.433l-18.406 19.702l-4.407 1.75l-7.648-3.954l.713-7.064l4.277-6.286l25.47-32.405l15.36-20.092l9.917-11.6l-.065-1.686h-.583L44.07 198.125l-12.055 1.555l-5.185-4.86l.648-7.972l2.463-2.593l20.35-13.999z"/></svg>`,
+    codex: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 260"><path d="M239.184 106.203a64.72 64.72 0 0 0-5.576-53.103C219.452 28.459 191 15.784 163.213 21.74A65.586 65.586 0 0 0 52.096 45.22a64.72 64.72 0 0 0-43.23 31.36c-14.31 24.602-11.061 55.634 8.033 76.74a64.67 64.67 0 0 0 5.525 53.102c14.174 24.65 42.644 37.324 70.446 31.36a64.72 64.72 0 0 0 48.754 21.744c28.481.025 53.714-18.361 62.414-45.481a64.77 64.77 0 0 0 43.229-31.36c14.137-24.558 10.875-55.423-8.083-76.483m-97.56 136.338a48.4 48.4 0 0 1-31.105-11.255l1.535-.87l51.67-29.825a8.6 8.6 0 0 0 4.247-7.367v-72.85l21.845 12.636c.218.111.37.32.409.563v60.367c-.056 26.818-21.783 48.545-48.601 48.601M37.158 197.93a48.35 48.35 0 0 1-5.781-32.589l1.534.921l51.722 29.826a8.34 8.34 0 0 0 8.441 0l63.181-36.425v25.221a.87.87 0 0 1-.358.665l-52.335 30.184c-23.257 13.398-52.97 5.431-66.404-17.803M23.549 85.38a48.5 48.5 0 0 1 25.58-21.333v61.39a8.29 8.29 0 0 0 4.195 7.316l62.874 36.272l-21.845 12.636a.82.82 0 0 1-.767 0L41.353 151.53c-23.211-13.454-31.171-43.144-17.804-66.405zm179.466 41.695l-63.08-36.63L161.73 77.86a.82.82 0 0 1 .768 0l52.233 30.184a48.6 48.6 0 0 1-7.316 87.635v-61.391a8.54 8.54 0 0 0-4.4-7.213m21.742-32.69l-1.535-.922l-51.619-30.081a8.39 8.39 0 0 0-8.492 0L99.98 99.808V74.587a.72.72 0 0 1 .307-.665l52.233-30.133a48.652 48.652 0 0 1 72.236 50.391zM88.061 139.097l-21.845-12.585a.87.87 0 0 1-.41-.614V65.685a48.652 48.652 0 0 1 79.757-37.346l-1.535.87l-51.67 29.825a8.6 8.6 0 0 0-4.246 7.367zm11.868-25.58L128.067 97.3l28.188 16.218v32.434l-28.086 16.218l-28.188-16.218z"/></svg>`,
+    opencode: `<svg viewBox="0 0 240 300" fill="none" xmlns="http://www.w3.org/2000/svg"><g clip-path="url(#clip0_1401_86274)"><mask id="mask0_1401_86274" style="mask-type:luminance" maskUnits="userSpaceOnUse" x="0" y="0" width="240" height="300"><path d="M240 0H0V300H240V0Z" fill="white"/></mask><g mask="url(#mask0_1401_86274)"><path d="M180 240H60V120H180V240Z" fill="#CFCECD"/><path d="M180 60H60V240H180V60ZM240 300H0V0H240V300Z" fill="#211E1E"/></g></g><defs><clipPath id="clip0_1401_86274"><rect width="240" height="300" fill="white"/></clipPath></defs></svg>`,
+  };
+
+  showConnecting();   // 首屏先展示"连接中"，等首个快照到达再渲染会话列表
+  window.addEventListener("pywebviewready", startApp);
+  window.addEventListener("load", () => { if (window.pywebview?.api) startApp(); });
+  window.addEventListener("beforeunload", () => {
+    if (refreshTimer) clearInterval(refreshTimer);
+    if (usageTimer) clearInterval(usageTimer);
+    if (timerTick) clearInterval(timerTick);
+  });
+
+  function startApp() {
+    if (started) return;
+    started = true;
+    loadData();
+    // 统计数据按需加载：仅在打开「统计」页时才解析会话日志，避免首屏卡顿
+    refreshTimer = setInterval(loadData, 2500);
+    usageTimer = setInterval(() => { if (currentView === "stats") loadUsage(); }, 8000);
+    // 计时器独立于 2.5s 数据刷新，每秒就地更新运行中卡片的耗时，无需重渲染
+    timerTick = setInterval(tickTimers, 1000);
+  }
+
+  document.querySelectorAll(".pill").forEach(button => {
+    button.addEventListener("click", () => setFilter(button.dataset.filter));
+  });
+  document.querySelectorAll(".stat").forEach(button => {
+    button.addEventListener("click", () => {
+      const next = activeFilter === button.dataset.filter ? "all" : button.dataset.filter;
+      setFilter(next);
+    });
+  });
+  document.querySelectorAll("#groupSeg button").forEach(button => {
+    button.addEventListener("click", () => {
+      groupMode = button.dataset.group;
+      document.querySelectorAll("#groupSeg button").forEach(item => {
+        item.classList.toggle("active", item.dataset.group === groupMode);
+      });
+      render();
+    });
+  });
+  $("#refreshBtn").addEventListener("click", () => { loadData(); if (currentView === "stats") loadUsage(); });
+  $("#toggleEnded").addEventListener("click", () => {
+    hideEnded = !hideEnded;
+    $("#toggleEnded").classList.toggle("on", !hideEnded);
+    $("#toggleEndedLabel").textContent = hideEnded ? "显示已结束" : "隐藏已结束";
+    render(true);
+  });
+  list.addEventListener("click", async event => {
+    const groupHead = event.target.closest(".group-head");
+    if (groupHead) {
+      const id = groupHead.closest(".group")?.dataset.groupId;
+      if (!id) return;
+      if (collapsed.has(id)) collapsed.delete(id);
+      else collapsed.add(id);
+      render(true);
+      return;
+    }
+    // 子会话徽标：展开 / 收起该会话的子会话（不触发卡片聚焦）
+    const subsToggle = event.target.closest(".subs");
+    if (subsToggle) {
+      event.stopPropagation();
+      const pid = subsToggle.closest(".snode")?.querySelector(".card")?.dataset.taskId;
+      if (pid) {
+        if (subCollapsed.has(pid)) subCollapsed.delete(pid); else subCollapsed.add(pid);
+        render(true);
+      }
+      return;
+    }
+    const card = event.target.closest(".card");
+    if (!card) return;
+    const taskId = card.dataset.taskId;
+    if (!taskId) return;
+    setFooter("正在定位终端...");
+    if (!window.pywebview?.api) return setFooter("未连接到本地 API");
+    const result = await window.pywebview.api.focus_task(taskId);
+    setFooter(result.message);
+  });
+
+  /* ---- right-click context menus (project group head + session card) ---- */
+  const ctxMenu = document.createElement("div"); ctxMenu.className = "ctx-menu"; document.body.appendChild(ctxMenu);
+  const ctxSub = document.createElement("div"); ctxSub.className = "ctx-sub"; document.body.appendChild(ctxSub);
+  let ctxItems = [];
+
+  function hideCtxMenu() { ctxMenu.classList.remove("show"); ctxSub.classList.remove("show"); ctxItems = []; ctxSub._children = null; }
+  function placeFloat(el, x, y) {
+    el.style.left = "0px"; el.style.top = "0px"; el.classList.add("show");
+    const r = el.getBoundingClientRect();
+    el.style.left = Math.max(6, Math.min(x, window.innerWidth - r.width - 8)) + "px";
+    el.style.top = Math.max(6, Math.min(y, window.innerHeight - r.height - 8)) + "px";
+  }
+  const ARROW = `<svg class="ci-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 6l6 6-6 6"/></svg>`;
+  function ctxRow(it, i) {
+    if (it.sep) return `<div class="sep"></div>`;
+    return `<div class="ci${it.children ? " has-sub" : ""}" data-idx="${i}">${it.icon || ""}<span>${escapeHtml(it.label)}</span>${it.children ? ARROW : ""}</div>`;
+  }
+  function openMenu(title, items, x, y) {
+    ctxItems = items;
+    ctxMenu.innerHTML = (title ? `<div class="ctx-title" title="${escapeAttr(title)}">${escapeHtml(title)}</div>` : "")
+      + items.map(ctxRow).join("");
+    ctxSub.classList.remove("show");
+    placeFloat(ctxMenu, x, y);
+  }
+  function openSubmenu(parentEl, children) {
+    ctxSub._children = children;
+    ctxSub.innerHTML = children.map((c, j) =>
+      `<div class="ci" data-cidx="${j}">${c.icon || ""}<span>${escapeHtml(c.label)}</span>${c.perm ? `<span class="perm">权限</span>` : ""}</div>`).join("");
+    const r = parentEl.getBoundingClientRect();
+    placeFloat(ctxSub, r.right - 4, r.top - 6);
+  }
+  async function callApi(method, ...args) {
+    if (!window.pywebview?.api?.[method]) return setFooter("未连接到本地 API");
+    setFooter("执行中…");
+    try { const r = await window.pywebview.api[method](...args); setFooter(r?.message || "已执行"); }
+    catch (err) { setFooter(`操作失败：${err}`); }
+  }
+
+  ctxMenu.addEventListener("mouseover", e => {
+    const ci = e.target.closest(".ci"); if (!ci) return;
+    const it = ctxItems[+ci.dataset.idx];
+    if (it && it.children) openSubmenu(ci, it.children);
+    else ctxSub.classList.remove("show");
+  });
+  ctxMenu.addEventListener("click", e => {
+    const ci = e.target.closest(".ci"); if (!ci) return;
+    const it = ctxItems[+ci.dataset.idx];
+    if (!it || it.children) return;   // submenu parent opens on hover, not click
+    hideCtxMenu(); it.run();
+  });
+  ctxSub.addEventListener("click", e => {
+    const ci = e.target.closest(".ci"); if (!ci) return;
+    const c = ctxSub._children && ctxSub._children[+ci.dataset.cidx];
+    hideCtxMenu(); if (c) c.run();
+  });
+
+  // 项目「新会话」子菜单：每个工具各一个普通项 + 一个权限项
+  function newSessionChildren(path) {
+    const kids = [];
+    [["claude", "Claude"], ["codex", "Codex"], ["opencode", "OpenCode"]].forEach(([tool, name]) => {
+      const logo = TOOL_LOGOS[tool] ? `<span class="ci-logo">${TOOL_LOGOS[tool]}</span>` : "";
+      kids.push({ icon: logo, label: name, run: () => callApi("new_session", path, tool, false) });
+      kids.push({ icon: logo, label: name, perm: true, run: () => callApi("new_session", path, tool, true) });
+    });
+    return kids;
+  }
+
+  list.addEventListener("contextmenu", event => {
+    const head = event.target.closest(".group-head");
+    const card = event.target.closest(".card");
+    if (head) {
+      event.preventDefault();
+      const path = head.dataset.projPath || "";
+      openMenu(head.dataset.projName || "项目", [
+        { icon: IC.finder, label: "在访达中打开", run: () => callApi("open_project_finder", path) },
+        { icon: IC.code, label: "用 VSCode 打开", run: () => callApi("open_project_vscode", path) },
+        { icon: IC.term, label: "在终端中打开", run: () => callApi("open_project_terminal", path) },
+        { sep: true },
+        { icon: IC.plus, label: "新会话", children: newSessionChildren(path) },
+      ], event.clientX, event.clientY);
+      return;
+    }
+    if (card) {
+      event.preventDefault();
+      const taskId = card.dataset.taskId;
+      openMenu(card.querySelector(".title")?.textContent || "会话", [
+        { icon: IC.resume, label: "恢复会话（上次终端）", run: () => callApi("resume_task", taskId, false) },
+        { icon: IC.shield, label: "恢复会话（权限）", run: () => callApi("resume_task", taskId, true) },
+        { icon: IC.term, label: "打开终端", run: () => callApi("open_task_terminal", taskId) },
+      ], event.clientX, event.clientY);
+    }
+  });
+  document.addEventListener("click", e => { if (!e.target.closest(".ctx-menu") && !e.target.closest(".ctx-sub")) hideCtxMenu(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") hideCtxMenu(); });
+  list.addEventListener("scroll", hideCtxMenu);
+  window.addEventListener("blur", hideCtxMenu);
+
+  function showConnecting() {
+    list.innerHTML = `<div class="empty"><div class="spinner"></div><div>连接中…</div></div>`;
+  }
+
+  async function loadData() {
+    if (loading) return;
+    if (!window.pywebview?.api) { setFooter("连接中…"); showConnecting(); return; }
+    loading = true;
+    try {
+      const snapshot = await window.pywebview.api.snapshot();
+      DATA = snapshot.tasks || [];
+      TOOLS = snapshot.tools || FALLBACK_TOOLS;
+      PROJECTS = snapshot.projects || {};
+      $("#statePath").textContent = snapshot.statePath || "";
+      setCounts(snapshot.counts || countStates(DATA));
+      setFooter(`${snapshot.updatedAt || "刚刚"} 更新`);
+      connected = true;   // 首个快照到手，后续 render 正常渲染列表（含空状态）
+      render();
+    } catch (error) {
+      setFooter(`刷新失败：${error}`);
+    } finally {
+      loading = false;
+    }
+  }
+
+  function setFilter(value) {
+    activeFilter = value;
+    document.querySelectorAll(".pill").forEach(item => {
+      item.classList.toggle("active", item.dataset.filter === activeFilter);
+    });
+    render();
+  }
+
+  function setCounts(counts) {
+    $("#n-idle").textContent = counts.idle || 0;
+    $("#n-busy").textContent = counts.busy || 0;
+    $("#n-done").textContent = counts.done || 0;
+    $("#n-fail").textContent = counts.fail || 0;
+  }
+
+  function countStates(rows) {
+    return rows.reduce((acc, row) => {
+      acc[row.state] = (acc[row.state] || 0) + 1;
+      return acc;
+    }, { idle: 0, busy: 0, done: 0, fail: 0 });
+  }
+
+  function render(force = false) {
+    if (!connected) { showConnecting(); return; }
+    const signature = renderSignature();
+    if (!force && signature === lastRenderSignature) return;
+    lastRenderSignature = signature;
+
+    setCounts(countStates(DATA));
+    const primaryKey = groupMode === "cli" ? "src" : "project";
+    const primaryKind = groupMode === "cli" ? "cli" : "project";
+    const primaryOrder = groupOrder(DATA, primaryKey);
+
+    // 子会话（如 Claude 通过 MCP 调用 codex）挂到父会话名下：从顶层移除，渲染到父卡片下方。
+    const byId = new Map(DATA.map(item => [item.id, item]));
+    const childrenOf = new Map();
+    DATA.forEach(item => {
+      if (item.parentId && byId.has(item.parentId)) {
+        if (!childrenOf.has(item.parentId)) childrenOf.set(item.parentId, []);
+        childrenOf.get(item.parentId).push(item);
+      }
+    });
+    // 仅当父会话在当前筛选下可见时才嵌套；否则子会话回退为顶层，避免被隐藏的父会话连带藏掉。
+    const nestedUnderVisible = item =>
+      !!item.parentId && byId.has(item.parentId) && matchFilter(byId.get(item.parentId));
+    // 组内稳定排序：状态优先（失败/等待靠前），同状态按标题字母序；不再用时间戳，避免每次刷新抖动。
+    const sortRows = rows =>
+      rows.sort((a, b) =>
+        STATE_ORDER[a.state] - STATE_ORDER[b.state] ||
+        String(a.title).localeCompare(String(b.title)));
+
+    list.innerHTML = "";
+    let visibleTotal = 0;
+    primaryOrder.forEach(primary => {
+      const primaryVisible = sortRows(DATA.filter(item =>
+        item[primaryKey] === primary && matchFilter(item) && !nestedUnderVisible(item)));
+      if (!primaryVisible.length) return;
+
+      const shownChildren = primaryVisible.map(item =>
+        sortRows((childrenOf.get(item.id) || []).filter(matchFilter)));
+      const groupCount = primaryVisible.length + shownChildren.reduce((n, k) => n + k.length, 0);
+      visibleTotal += groupCount;
+
+      const primaryId = `p:${primaryKind}:${primary}`;
+      const primaryGroup = makeGroup(1, primaryKind, primary, groupCount, primaryId);
+      const primaryBody = primaryGroup.querySelector(".group-body");
+      if (!collapsed.has(primaryId)) {
+        primaryVisible.forEach((item, i) => {
+          const kids = shownChildren[i];
+          const node = document.createElement("div");
+          node.className = "snode" + (kids.length && subCollapsed.has(item.id) ? " collapsed" : "");
+          node.appendChild(buildCard(item, { childCount: kids.length }));
+          if (kids.length) {
+            const subtree = document.createElement("div");
+            subtree.className = "subtree";
+            kids.forEach(kid => subtree.appendChild(buildCard(kid, { isChild: true })));
+            node.appendChild(subtree);
+          }
+          primaryBody.appendChild(node);
+        });
+      }
+      list.appendChild(primaryGroup);
+    });
+
+    if (!visibleTotal) {
+      const doneCount = DATA.filter(item => item.state === "done").length;
+      const hint = (hideEnded && activeFilter === "all" && doneCount > 0)
+        ? `已隐藏 ${doneCount} 个已结束会话 · 点击右上角"显示已结束"查看`
+        : "当前筛选下没有会话";
+      list.innerHTML = `<div class="empty">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>
+        <div>${escapeHtml(hint)}</div>
+      </div>`;
+    }
+  }
+
+  function groupOrder(rows, key) {
+    // 分组顺序统一按 key（CLI 名 / 项目名）的字母序，稳定且不随刷新变化。
+    return [...new Set(rows.map(row => row[key] || "unknown"))]
+      .sort((a, b) => String(a).localeCompare(String(b)));
+  }
+
+  function groupMeta(kind, key) {
+    if (kind === "cli") {
+      const tool = TOOLS[key] || { name: key };
+      const logo = TOOL_LOGOS[key];
+      return { name: tool.name || key, path: "", icon: logo ? `<span class="g-icon cli-logo">${logo}</span>` : "" };
+    }
+    // 项目分组：不再用文件夹色块，靠配色 + 加粗项目名 + 路径区分（避免误认成会话状态灯）
+    return { name: key, path: PROJECTS[key] || "", icon: "" };
+  }
+
+  function makeGroup(level, kind, key, visibleCount, id) {
+    const meta = groupMeta(kind, key);
+    const col = groupColor(kind, key);
+    const group = document.createElement("div");
+    group.className = `group${collapsed.has(id) ? " collapsed" : ""}`;
+    group.dataset.groupId = id;
+    group.style.cssText = `--proj:${col.c};--proj-tint:${col.tint};--proj-bd:${col.bd};--proj-glow:${col.glow}`;
+    group.innerHTML = `
+      <div class="group-head" data-proj-name="${escapeAttr(key)}" data-proj-path="${escapeAttr(meta.path || "")}">
+        ${CARET}${meta.icon || ""}
+        <span class="name">${escapeHtml(meta.name)}</span>
+        ${meta.path ? `<span class="g-path" title="${escapeAttr(meta.path)}">${escapeHtml(meta.path)}</span>` : ""}
+        <span class="count">${visibleCount}</span>
+      </div>
+      <div class="group-body"></div>`;
+    return group;
+  }
+
+  function buildCard(item, opts = {}) {
+    const card = document.createElement("div");
+    card.className = "card" + (opts.isChild ? " sub" : "")
+      + ((!opts.isChild && opts.childCount > 0) ? " has-children" : "");
+    card.dataset.taskId = item.id;
+    const stateHtml = `<span class="state ${escapeAttr(item.state)}">${escapeHtml(item.statusText || STATE_TEXT[item.state] || item.state)}</span>`;
+    // 运行中会话：状态后跟随本次响应的实时计时（由 tickTimers 每秒就地刷新）
+    const timerHtml = (item.state === "busy" && item.runningSince > 0)
+      ? `<span class="timer" data-since="${item.runningSince}" title="本次响应已耗时">${formatElapsed(Date.now() - item.runningSince)}</span>`
+      : "";
+    // 当前并发执行的 agent 数：前台 fan-out 是正在跑的子 agent（主 agent 挂起）；后台 agent
+    // 运行时主 agent 也在跑，会一并计入，所以「主 + 1 个后台 agent」会显示为 2 个 agent。
+    const agentsHtml = (item.agents > 1)
+      ? `<span class="agents"><span class="mini">${"<i></i>".repeat(Math.min(item.agents, 3))}</span>${item.agents} 个 agent</span>`
+      : "";
+    // 父卡片上标注被它调用的子会话数（如 Claude → MCP codex）；徽标兼作展开/收起开关
+    const subsHtml = (opts.childCount > 0)
+      ? `<span class="subs" title="展开 / 收起子会话">${SUBFORK}${opts.childCount} 子会话${SUBCHEV}</span>`
+      : "";
+    // 该会话消耗的 token（按 session 聚合）：K/M 换算后放到右列（原终端名位置），hover 看精确值与成本
+    const tokensHtml = (item.tokens > 0)
+      ? `<div class="tokens" title="${commaNum(item.tokens)} tokens · 成本 ${money(item.cost || 0, 2)}"><b>${formatNum(item.tokens)}</b> <span class="tu">tokens</span></div>`
+      : "";
+    // 右列按分组维度只展示其一：按 CLI 分组显示项目名，否则显示品牌（logo + 名称）
+    let identInner;
+    if (groupMode === "cli") {
+      identInner = `<span class="proj">${escapeHtml(item.project)}</span>`;
+    } else {
+      const cliName = (TOOLS[item.src] && TOOLS[item.src].name) || item.src;
+      const cliLogo = TOOL_LOGOS[item.src] ? `<span class="cli-logo-sm">${TOOL_LOGOS[item.src]}</span>` : "";
+      identInner = `<span class="cli">${cliLogo}${escapeHtml(cliName)}</span>`;
+    }
+    card.innerHTML = `
+      <div class="light"><span class="bulb ${escapeAttr(item.state)}"></span></div>
+      <div class="body">
+        <div class="col-main">
+          <div class="title">${escapeHtml(item.title)}</div>
+          <div class="meta">${stateHtml}${timerHtml}${agentsHtml}${subsHtml}</div>
+        </div>
+        <div class="col-side">
+          <div class="ident">${identInner}</div>
+          ${tokensHtml}
+        </div>
+      </div>`;
+    return card;
+  }
+
+  function matchFilter(item) {
+    if (activeFilter !== "all") return item.state === activeFilter;  // 显式筛选（含"结束"）始终生效
+    return hideEnded ? item.state !== "done" : true;                 // 默认隐藏已结束
+  }
+
+  function setFooter(text) { $("#lastUpdate").textContent = text; }
+
+  function renderSignature() {
+    return JSON.stringify({
+      filter: activeFilter,
+      hideEnded,
+      groupMode,
+      collapsed: [...collapsed].sort(),
+      subCollapsed: [...subCollapsed].sort(),
+      tasks: DATA.map(item => [
+        item.id, item.src, item.project, item.state, item.statusText,
+        item.title, item.message, item.source, item.terminal, item.updatedAt, item.agents, item.parentId,
+        item.tokens, item.runningSince,
+      ]),
+    });
+  }
+
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"]/g, char => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"
+    }[char]));
+  }
+  function escapeAttr(value) { return escapeHtml(value).replace(/'/g, "&#39;"); }
+
+  /* ============================================================
+     统计 view
+  ============================================================ */
+  let currentView = "sessions";
+  let statRange = "today";
+  let statsTab = "log";
+  let USAGE = null;
+  let customRangeData = null;   // backend usage_range() result for the 自定义 span
+  const LOG_PAGE = 10;         // request log: rows shown initially / added per "查看更多"
+  let logLimit = LOG_PAGE;
+  const logFilters = { app: "", provider: "", providerText: "", modelText: "" };
+  const SERIES = [
+    { key: "cacheRead", name: "缓存命中", color: "#8b5cf6", axis: "L", fill: true },
+    { key: "cacheWrite", name: "缓存创建", color: "#f59e0b", axis: "L" },
+    { key: "input", name: "输入", color: "#3b82f6", axis: "L" },
+    { key: "output", name: "输出", color: "#22c55e", axis: "L" },
+    { key: "cost", name: "成本", color: "#ef4444", axis: "R", dash: true },
+  ];
+  const LEGEND_ORDER = ["cost", "cacheWrite", "cacheRead", "input", "output"];
+  let hiddenSeries = new Set();
+  let usageGeom = null;
+  const usageCanvas = $("#usageChart");
+
+  function setView(view) {
+    currentView = view;
+    app.dataset.view = view;
+    $("#view-sessions").classList.toggle("show", view === "sessions");
+    $("#view-stats").classList.toggle("show", view === "stats");
+    $("#view-settings").classList.toggle("show", view === "settings");
+    document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.view === view));
+    if (view === "stats") { if (!USAGE) loadUsage(); else renderStats(); }
+    if (view === "settings") loadSettings();
+  }
+
+  function setStatsTab(tab) {
+    statsTab = tab;
+    document.querySelectorAll(".subnav button").forEach(b => b.classList.toggle("active", b.dataset.stab === tab));
+    document.querySelectorAll(".subpanel").forEach(p => p.classList.toggle("show", p.dataset.panel === tab));
+  }
+
+  async function loadUsage() {
+    if (usageLoading) return;
+    if (!window.pywebview?.api) return;
+    usageLoading = true;
+    try {
+      const snap = await window.pywebview.api.usage_snapshot();
+      USAGE = snap || null;
+      renderStats();
+    } catch (error) {
+      /* keep last snapshot on transient errors */
+    } finally {
+      usageLoading = false;
+    }
+  }
+
+  const EMPTY_TOTALS = { tokens: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0, requests: 0, cost: 0, cacheHitRate: 0 };
+  const EMPTY_RANGE = { totals: EMPTY_TOTALS, series: [], providers: [], models: [], start: 0, end: 0, granularity: "day" };
+  function currentRange() {
+    if (statRange === "custom") return customRangeData || EMPTY_RANGE;
+    const r = USAGE && USAGE.ranges && USAGE.ranges[statRange];
+    return r || EMPTY_RANGE;
+  }
+
+  /* —— time-range selection (当天 / 本周 / 本月 / 自定义) —— */
+  function setStatRange(value) {
+    statRange = value;
+    document.querySelectorAll(".range-pick").forEach(s => { s.value = value; });
+    const isCustom = value === "custom";
+    $("#customRange").hidden = !isCustom;
+    if (isCustom) {
+      ensureCustomDefaults();
+      if (!customRangeData) { applyCustomRange(); return; }  // first switch: fetch, then render
+    }
+    renderStats();
+  }
+  function isoDate(d) {
+    const p = n => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+  function ensureCustomDefaults() {
+    const cs = $("#cStart"), ce = $("#cEnd");
+    if (cs.value && ce.value) return;
+    const end = new Date();
+    const start = new Date();
+    start.setDate(end.getDate() - 6);          // default: last 7 days
+    cs.value = isoDate(start);
+    ce.value = isoDate(end);
+  }
+  function dateToMs(str, exclusiveEnd) {
+    const [y, m, d] = (str || "").split("-").map(Number);
+    if (!y || !m || !d) return null;
+    return new Date(y, m - 1, d + (exclusiveEnd ? 1 : 0), 0, 0, 0, 0).getTime();
+  }
+  async function applyCustomRange() {
+    const start = dateToMs($("#cStart").value, false);
+    const end = dateToMs($("#cEnd").value, true);  // up to (and including) the end day
+    if (start == null || end == null) return;
+    statRange = "custom";
+    document.querySelectorAll(".range-pick").forEach(s => { s.value = "custom"; });
+    $("#customRange").hidden = false;
+    if (!window.pywebview?.api?.usage_range) return;
+    try {
+      customRangeData = await window.pywebview.api.usage_range(start, end);
+    } catch (error) {
+      customRangeData = null;
+    }
+    renderStats();
+  }
+
+  function renderStats() {
+    if (currentView !== "stats") return;
+    const r = currentRange();
+    renderHero(r.totals);
+    renderMetrics(r.totals);
+    requestAnimationFrame(() => drawUsageChart(r.series));
+    renderLogFilters();
+    renderLogReset();
+    renderProviders(r.providers);
+    renderModels(r.models);
+    renderPricing();
+  }
+
+  /* —— number helpers —— */
+  function commaNum(n) { return Math.round(n || 0).toLocaleString("en-US"); }
+  function cnUnit(n) {
+    n = Math.round(n || 0);
+    if (n >= 1e8) return (n / 1e8).toFixed(2).replace(/\.?0+$/, "") + " 亿";
+    if (n >= 1e4) return (n / 1e4).toFixed(1).replace(/\.0$/, "") + " 万";
+    return commaNum(n);
+  }
+  function approxCn(n) {
+    n = n || 0;
+    if (n >= 1e8) return `≈ ${(n / 1e8).toFixed(2)} 亿`;
+    if (n >= 1e4) return `≈ ${(n / 1e4).toFixed(1)} 万`;
+    return "";
+  }
+  function money(n, d = 4) { return "$" + (Number(n) || 0).toFixed(d); }
+  function formatNum(n) {
+    n = Math.round(n || 0);
+    if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
+    if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "K";
+    return String(n);
+  }
+  // 把本次响应已耗时（毫秒）格式化为 m:ss（超过 1 小时则 h:mm:ss）
+  function formatElapsed(ms) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const pad = v => String(v).padStart(2, "0");
+    const s = total % 60, m = Math.floor(total / 60) % 60, h = Math.floor(total / 3600);
+    return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+  }
+  // 就地刷新所有运行中卡片的计时文本，不触发列表重渲染
+  function tickTimers() {
+    const now = Date.now();
+    document.querySelectorAll(".timer[data-since]").forEach(el => {
+      const since = Number(el.dataset.since);
+      if (since > 0) el.textContent = formatElapsed(now - since);
+    });
+  }
+  function niceMax(v) {
+    if (v <= 0) return 1;
+    const pow = Math.pow(10, Math.floor(Math.log10(v)));
+    const n = v / pow;
+    const m = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10;
+    return m * pow;
+  }
+
+  function renderHero(t) {
+    $("#heroTokens").textContent = commaNum(t.tokens);
+    $("#heroApprox").textContent = approxCn(t.tokens);
+    $("#heroReqs").textContent = commaNum(t.requests);
+    $("#heroCost").textContent = money(t.cost, 4);
+  }
+  function renderMetrics(t) {
+    $("#mInput").textContent = cnUnit(t.input);
+    $("#mOutput").textContent = cnUnit(t.output);
+    $("#mCacheWrite").textContent = cnUnit(t.cacheWrite);
+    $("#mCacheRead").textContent = cnUnit(t.cacheRead);
+    const pct = (t.cacheHitRate || 0) * 100;
+    $("#hitRate").textContent = pct.toFixed(1) + "%";
+    $("#hitFill").style.width = Math.max(0, Math.min(100, pct)) + "%";
+  }
+
+  /* —— request log —— */
+  function currentLog() {
+    const r = currentRange();
+    if (Array.isArray(r.log)) return r.log;        // 自定义 span carries its own log
+    const start = r.start || 0;
+    const end = r.end || Date.now();
+    return (USAGE?.log || []).filter(e => e.ts >= start && e.ts < end);
+  }
+  function filteredLog() {
+    const pt = logFilters.providerText.trim().toLowerCase();
+    const mt = logFilters.modelText.trim().toLowerCase();
+    return currentLog().filter(e =>
+      (!logFilters.app || e.project === logFilters.app) &&
+      (!logFilters.provider || e.provider === logFilters.provider) &&
+      (!pt || (e.provider || "").toLowerCase().includes(pt)) &&
+      (!mt || (e.model || "").toLowerCase().includes(mt))
+    );
+  }
+  function renderLogFilters() {
+    const log = currentLog();
+    const apps = [...new Set(log.map(e => e.project).filter(Boolean))].sort();
+    const provs = [...new Set(log.map(e => e.provider).filter(Boolean))].sort();
+    syncSelect("#fApp", apps, "全部应用", logFilters.app);
+    syncSelect("#fProvider", provs, "全部", logFilters.provider);
+  }
+  function syncSelect(sel, values, allLabel, current) {
+    const el = $(sel);
+    const opts = [`<option value="">${allLabel}</option>`]
+      .concat(values.map(v => `<option value="${escapeAttr(v)}">${escapeHtml(v)}</option>`));
+    el.innerHTML = opts.join("");
+    el.value = values.includes(current) ? current : "";
+  }
+  function fmtLogTime(ts) {
+    const d = new Date(ts);
+    const p = n => String(n).padStart(2, "0");
+    return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  function renderLogReset() { logLimit = LOG_PAGE; renderLog(); }
+  function renderLog() {
+    const rows = filteredLog();
+    const body = $("#logBody");
+    $("#logEmpty").hidden = rows.length > 0;
+    const shown = rows.slice(0, logLimit);
+    const remaining = rows.length - shown.length;
+    const more = $("#logMore");
+    more.hidden = remaining <= 0;
+    if (remaining > 0) more.textContent = `查看更多（还有 ${remaining} 条）`;
+    body.innerHTML = shown.map(e => {
+      const cacheSub = (e.cacheRead || e.cacheWrite)
+        ? `<span class="sub">R${commaNum(e.cacheRead)}·W${commaNum(e.cacheWrite)}</span>` : "";
+      const ok = e.status < 400;
+      return `<tr>
+        <td class="mono muted">${fmtLogTime(e.ts)}</td>
+        <td class="nm">${escapeHtml(e.provider)}</td>
+        <td class="mono">${escapeHtml(e.model)}</td>
+        <td>${commaNum(e.input)}${cacheSub}</td>
+        <td>${commaNum(e.output)}</td>
+        <td>${money(e.cost, 4)}</td>
+        <td class="muted">${((e.latencyMs || 0) / 1000).toFixed(1)}s</td>
+        <td class="${ok ? "ok" : "err"}">${e.status}</td>
+        <td class="muted mono">${escapeHtml(e.source)}</td>
+      </tr>`;
+    }).join("");
+  }
+
+  function renderProviders(rows) {
+    const body = $("#provBody");
+    $("#provEmpty").hidden = rows.length > 0;
+    body.innerHTML = rows.map(p => `<tr>
+      <td class="nm">${escapeHtml(p.provider)}</td>
+      <td>${commaNum(p.requests)}</td>
+      <td>${commaNum(p.tokens)}</td>
+      <td>${money(p.cost, 4)}</td>
+      <td>${(p.successRate ?? 0).toFixed(1)}%</td>
+      <td class="muted">${commaNum(p.avgLatency)}ms</td>
+    </tr>`).join("");
+  }
+  function renderModels(rows) {
+    const body = $("#modelBody");
+    $("#modelEmpty").hidden = rows.length > 0;
+    body.innerHTML = rows.map(m => `<tr>
+      <td class="nm mono">${escapeHtml(m.model)}</td>
+      <td>${commaNum(m.requests)}</td>
+      <td>${commaNum(m.tokens)}</td>
+      <td>${money(m.cost, 4)}</td>
+      <td class="muted">${money(m.avgCost, 6)}</td>
+    </tr>`).join("");
+  }
+
+  /* —— pricing —— */
+  function renderPricing() {
+    if ($("#priceBody").dataset.dirty === "1") return; // don't clobber unsaved edits
+    const pricing = (USAGE && USAGE.pricing) || {};
+    const keys = Object.keys(pricing).sort((a, b) =>
+      a === "_default" ? 1 : b === "_default" ? -1 : a.localeCompare(b));
+    if (!keys.length) { $("#priceBody").innerHTML = `<div class="stat-empty">暂无计费规则</div>`; return; }
+    const fields = [["input", "输入"], ["output", "输出"], ["cacheWrite", "缓存创建"], ["cacheRead", "缓存命中"]];
+    const rows = keys.map(m => {
+      const p = pricing[m] || {};
+      const cells = fields.map(([f]) =>
+        `<td><input type="number" step="0.01" min="0" data-f="${f}" value="${Number(p[f] || 0)}"></td>`).join("");
+      const label = m === "_default" ? "默认 (其他模型)" : m;
+      return `<tr data-model="${escapeAttr(m)}"><td class="mono">${escapeHtml(label)}</td>${cells}</tr>`;
+    }).join("");
+    $("#priceBody").innerHTML = `
+      <div class="price-note">单位：美元 / 100 万 tokens（USD / 1M）。修改后点击保存即可重新计算成本。</div>
+      <div class="tbl-wrap"><table class="tbl price-tbl">
+        <thead><tr><th>模型</th><th>输入</th><th>输出</th><th>缓存创建</th><th>缓存命中</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+      <div class="price-actions">
+        <button class="btn primary" id="savePrice">保存计费规则</button>
+        <span id="priceMsg"></span>
+      </div>`;
+    $("#savePrice").addEventListener("click", savePricing);
+    $("#priceBody").querySelectorAll("input").forEach(inp =>
+      inp.addEventListener("input", () => { $("#priceBody").dataset.dirty = "1"; }));
+  }
+  async function savePricing() {
+    const rules = {};
+    $("#priceBody").querySelectorAll("tr[data-model]").forEach(tr => {
+      const model = tr.dataset.model;
+      const row = {};
+      tr.querySelectorAll("input").forEach(inp => { row[inp.dataset.f] = parseFloat(inp.value) || 0; });
+      rules[model] = row;
+    });
+    if (!window.pywebview?.api) return;
+    const result = await window.pywebview.api.save_pricing(rules);
+    $("#priceBody").dataset.dirty = "";
+    const msg = $("#priceMsg");
+    if (msg) { msg.textContent = result.message || "已保存"; setTimeout(() => { if (msg) msg.textContent = ""; }, 2500); }
+    await loadUsage();
+  }
+
+  /* —— usage trend chart (dual axis) —— */
+  function drawUsageChart(points) {
+    if (!usageCanvas || usageCanvas.offsetParent === null) return;
+    const cssW = usageCanvas.clientWidth || 320;
+    const cssH = usageCanvas.clientHeight || 232;
+    const dpr = window.devicePixelRatio || 1;
+    usageCanvas.width = Math.round(cssW * dpr);
+    usageCanvas.height = Math.round(cssH * dpr);
+    const ctx = usageCanvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const cs = getComputedStyle(document.documentElement);
+    const gridColor = (cs.getPropertyValue("--border-2") || "#eee").trim();
+    const labelColor = (cs.getPropertyValue("--text-3") || "#999").trim();
+
+    const shown = SERIES.filter(s => !hiddenSeries.has(s.key));
+    const padL = 46, padR = 46, padT = 12, padB = 24;
+    const plotW = cssW - padL - padR;
+    const plotH = cssH - padT - padB;
+
+    let maxL = 0, maxR = 0;
+    points.forEach(p => shown.forEach(s => {
+      const v = p[s.key] || 0;
+      if (s.axis === "L") maxL = Math.max(maxL, v);
+      else maxR = Math.max(maxR, v);
+    }));
+    maxL = niceMax(maxL);
+    maxR = niceMax(maxR);
+
+    const n = points.length;
+    const xAt = i => padL + (n <= 1 ? plotW / 2 : (plotW * i) / (n - 1));
+    const yL = v => padT + plotH * (1 - v / maxL);
+    const yR = v => padT + plotH * (1 - v / maxR);
+    const yOf = (s, v) => (s.axis === "R" ? yR(v) : yL(v));
+
+    // grid + left axis
+    ctx.font = '10px -apple-system, "PingFang SC", sans-serif';
+    ctx.textBaseline = "middle";
+    const ticks = 4;
+    for (let g = 0; g <= ticks; g++) {
+      const yy = padT + (plotH * g) / ticks;
+      ctx.strokeStyle = gridColor; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(padL, yy + 0.5); ctx.lineTo(cssW - padR, yy + 0.5); ctx.stroke();
+      ctx.fillStyle = labelColor;
+      ctx.textAlign = "right";
+      ctx.fillText(formatNum(maxL * (1 - g / ticks)), padL - 6, yy);
+      ctx.textAlign = "left";
+      const rv = maxR * (1 - g / ticks);
+      ctx.fillText("$" + (rv >= 1 ? Math.round(rv) : rv.toFixed(1)), cssW - padR + 6, yy);
+    }
+
+    // x labels
+    ctx.textBaseline = "top";
+    const labelCount = Math.min(n, 6);
+    const used = new Set();
+    for (let k = 0; k < labelCount; k++) {
+      const i = labelCount <= 1 ? 0 : Math.round((k * (n - 1)) / (labelCount - 1));
+      if (used.has(i) || !points[i]) continue;
+      used.add(i);
+      ctx.textAlign = i === 0 ? "left" : i === n - 1 ? "right" : "center";
+      ctx.fillStyle = labelColor;
+      ctx.fillText(chartTimeLabel(points[i].ts), xAt(i), cssH - padB + 6);
+    }
+
+    if (n) {
+      // area fill (cacheRead)
+      shown.filter(s => s.fill).forEach(s => {
+        ctx.beginPath();
+        points.forEach((p, i) => { const x = xAt(i), y = yOf(s, p[s.key] || 0); i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); });
+        ctx.lineTo(xAt(n - 1), padT + plotH);
+        ctx.lineTo(xAt(0), padT + plotH);
+        ctx.closePath();
+        ctx.fillStyle = hexA(s.color, 0.14);
+        ctx.fill();
+      });
+      // lines
+      shown.forEach(s => {
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = s.dash ? 1.6 : 1.8;
+        ctx.lineJoin = "round"; ctx.lineCap = "round";
+        ctx.setLineDash(s.dash ? [5, 4] : []);
+        ctx.beginPath();
+        points.forEach((p, i) => { const x = xAt(i), y = yOf(s, p[s.key] || 0); i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); });
+        ctx.stroke();
+        ctx.setLineDash([]);
+      });
+    }
+
+    usageGeom = { points, shown, xAt, yOf, padT, padB, cssW, cssH, plotH };
+    renderUsageLegend();
+  }
+
+  function chartTimeLabel(ts) {
+    const d = new Date(ts);
+    const p = n => String(n).padStart(2, "0");
+    if (currentRange().granularity === "hour") return `${p(d.getHours())}:00`;
+    return `${d.getMonth() + 1}/${d.getDate()}`;
+  }
+  function hexA(hex, a) {
+    const h = hex.replace("#", "");
+    const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+    return `rgba(${r},${g},${b},${a})`;
+  }
+  function renderUsageLegend() {
+    $("#usageLegend").innerHTML = LEGEND_ORDER.map(key => {
+      const s = SERIES.find(x => x.key === key);
+      const off = hiddenSeries.has(key) ? " off" : "";
+      const marker = s.dash
+        ? `<i class="" style="border-top-color:${s.color};color:${s.color}"></i>`
+        : `<i style="background:${s.color}"></i>`;
+      return `<button class="lg2${s.dash ? " dash" : ""}${off}" data-key="${s.key}">${marker}${s.name}</button>`;
+    }).join("");
+  }
+
+  function showUsageTip(idx) {
+    if (!usageGeom) return;
+    const { xAt, yOf, points, shown, cssW } = usageGeom;
+    const p = points[idx];
+    if (!p) return;
+    let top = Infinity;
+    const rows = LEGEND_ORDER.map(key => {
+      const s = SERIES.find(x => x.key === key);
+      if (hiddenSeries.has(key)) return "";
+      const v = p[s.key] || 0;
+      top = Math.min(top, yOf(s, v));
+      const val = s.key === "cost" ? money(v, 4) : commaNum(v);
+      return `<div class="tip-row"><span><i style="background:${s.color}"></i>${s.name}</span><b>${val}</b></div>`;
+    }).join("");
+    const tip = $("#usageTip");
+    tip.innerHTML = `<div class="tip-time">${chartTimeLabel(p.ts)}</div>${rows}`;
+    tip.style.left = `${Math.max(60, Math.min(xAt(idx), cssW - 60))}px`;
+    tip.style.top = `${Math.max((Number.isFinite(top) ? top : 20) - 10, 4)}px`;
+    tip.classList.add("show");
+  }
+  function hideUsageTip() { $("#usageTip").classList.remove("show"); }
+  function drawCrosshair(idx) {
+    if (!usageGeom) return;
+    const ctx = usageCanvas.getContext("2d");
+    const { xAt, yOf, points, shown, padT, plotH } = usageGeom;
+    const x = xAt(idx);
+    ctx.save();
+    ctx.strokeStyle = "rgba(120,113,108,.45)"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
+    ctx.setLineDash([]);
+    shown.forEach(s => {
+      const y = yOf(s, points[idx][s.key] || 0);
+      ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fillStyle = s.color; ctx.fill();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = "#fff"; ctx.stroke();
+    });
+    ctx.restore();
+  }
+  function nearestIndex(mx) {
+    if (!usageGeom) return 0;
+    let idx = 0, best = Infinity;
+    usageGeom.points.forEach((_, i) => {
+      const d = Math.abs(usageGeom.xAt(i) - mx);
+      if (d < best) { best = d; idx = i; }
+    });
+    return idx;
+  }
+
+  /* —— 设置 —— */
+  let SETTINGS = { config: {}, defaults: {}, terminals: [] };
+  let settingsDefaults = {};
+  let selectedTerminal = "";
+
+  const DIR_FIELDS = [
+    { key: "claude_home", tool: "claude", name: "Claude Code", hint: "其下的 sessions/ 与 projects/", bg: "#fdf0ea" },
+    { key: "codex_home", tool: "codex", name: "Codex", hint: "其下的 sessions/", bg: "#eafaf4" },
+    { key: "opencode_home", tool: "opencode", name: "OpenCode", hint: "其下的 opencode.db", bg: "#f0f0ff" },
+  ];
+  const TERM_LABELS = { Ghostty: "Ghostty", iTerm2: "iTerm2", Terminal: "Terminal" };
+  const RESET_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4"/></svg>`;
+
+  function setSetStatus(text, kind) {
+    const el = $("#setStatus");
+    el.textContent = text || "";
+    el.className = "set-status" + (kind ? " " + kind : "");
+  }
+
+  async function loadSettings() {
+    if (!window.pywebview?.api?.get_settings) return;
+    try {
+      const data = await window.pywebview.api.get_settings();
+      SETTINGS = data || SETTINGS;
+      settingsDefaults = SETTINGS.defaults || {};
+      selectedTerminal = (SETTINGS.config && SETTINGS.config.default_terminal) || "";
+      renderSettings();
+      setSetStatus("", "");
+    } catch (error) { /* keep last */ }
+  }
+
+  function renderSettings() {
+    const cfg = SETTINGS.config || {};
+    $("#setDirs").innerHTML = DIR_FIELDS.map(f => `
+      <div class="set-row">
+        <div class="set-row-label">
+          <span class="tool-badge" style="--tb-bg:${f.bg}">${TOOL_LOGOS[f.tool] || ""}</span>
+          <div>
+            <div class="set-row-name">${escapeHtml(f.name)}</div>
+            <div class="set-row-hint">${escapeHtml(f.hint)}</div>
+          </div>
+        </div>
+        <div class="set-row-input">
+          <input type="text" class="set-input" id="set-${f.key}" spellcheck="false"
+                 placeholder="${escapeAttr(settingsDefaults[f.key] || "")}"
+                 value="${escapeAttr(cfg[f.key] || "")}">
+          <button class="btn set-browse" data-target="set-${f.key}" title="选择目录">${FOLDER}<span>浏览</span></button>
+          <button class="btn set-reset" data-key="${f.key}" data-target="set-${f.key}" title="恢复默认">${RESET_ICON}</button>
+        </div>
+      </div>`).join("");
+
+    const terms = [{ id: "", installed: true, auto: true }].concat(SETTINGS.terminals || []);
+    $("#setTerminals").innerHTML = terms.map(t => {
+      const active = (selectedTerminal || "") === (t.id || "");
+      const name = t.auto ? "自动" : (TERM_LABELS[t.id] || t.id);
+      const meta = t.auto ? "优先 Ghostty，回退 Terminal" : (t.installed ? "已安装" : "未检测到");
+      return `<button class="term-opt${active ? " active" : ""}" data-term="${escapeAttr(t.id || "")}">
+        <span class="tcheck"></span>
+        <span class="tinfo"><span class="tname">${escapeHtml(name)}</span><span class="tmeta">${escapeHtml(meta)}</span></span>
+      </button>`;
+    }).join("");
+  }
+
+  function collectSettings() {
+    const out = { default_terminal: selectedTerminal || "" };
+    DIR_FIELDS.forEach(f => {
+      const input = document.getElementById("set-" + f.key);
+      out[f.key] = input ? input.value.trim() : "";
+    });
+    return out;
+  }
+
+  async function browseDir(targetId) {
+    if (!window.pywebview?.api?.pick_directory) return;
+    const input = document.getElementById(targetId);
+    try {
+      const res = await window.pywebview.api.pick_directory(input?.value || "");
+      if (res && res.path) { input.value = res.path; setSetStatus("", ""); }
+    } catch (error) { /* cancelled */ }
+  }
+
+  async function saveSettings() {
+    if (!window.pywebview?.api?.save_settings) return;
+    setSetStatus("保存中…", "");
+    try {
+      const res = await window.pywebview.api.save_settings(collectSettings());
+      if (res && res.ok) {
+        SETTINGS.config = res.config || SETTINGS.config;
+        selectedTerminal = (res.config && res.config.default_terminal) || "";
+        renderSettings();
+        setSetStatus(res.message || "设置已保存", "ok");
+      } else {
+        setSetStatus((res && res.message) || "保存失败", "err");
+      }
+    } catch (error) { setSetStatus("保存失败", "err"); }
+  }
+
+  function initSettings() {
+    $("#setDirs").addEventListener("click", event => {
+      const browse = event.target.closest(".set-browse");
+      if (browse) { browseDir(browse.dataset.target); return; }
+      const reset = event.target.closest(".set-reset");
+      if (reset) {
+        const input = document.getElementById(reset.dataset.target);
+        if (input) input.value = settingsDefaults[reset.dataset.key] || "";
+        setSetStatus("", "");
+      }
+    });
+    $("#setTerminals").addEventListener("click", event => {
+      const opt = event.target.closest(".term-opt");
+      if (!opt) return;
+      selectedTerminal = opt.dataset.term || "";
+      renderSettings();
+      setSetStatus("", "");
+    });
+    $("#setSave").addEventListener("click", saveSettings);
+    $("#setReload").addEventListener("click", loadSettings);
+  }
+
+  /* —— stats wiring —— */
+  function initStats() {
+    document.querySelectorAll(".tab").forEach(b =>
+      b.addEventListener("click", () => setView(b.dataset.view)));
+    document.querySelectorAll(".subnav button").forEach(b =>
+      b.addEventListener("click", () => setStatsTab(b.dataset.stab)));
+
+    document.querySelectorAll(".range-pick").forEach(sel => {
+      sel.value = statRange;
+      sel.addEventListener("change", () => setStatRange(sel.value));
+    });
+    $("#cApply").addEventListener("click", applyCustomRange);
+
+    $("#fApp").addEventListener("change", e => { logFilters.app = e.target.value; renderLogReset(); });
+    $("#fProvider").addEventListener("change", e => { logFilters.provider = e.target.value; renderLogReset(); });
+    $("#fProviderText").addEventListener("input", e => { logFilters.providerText = e.target.value; renderLogReset(); });
+    $("#fModelText").addEventListener("input", e => { logFilters.modelText = e.target.value; renderLogReset(); });
+    $("#fSearch").addEventListener("click", renderLogReset);
+    $("#fClear").addEventListener("click", () => {
+      logFilters.app = ""; logFilters.provider = ""; logFilters.providerText = ""; logFilters.modelText = "";
+      $("#fProviderText").value = ""; $("#fModelText").value = "";
+      renderLogFilters(); renderLogReset();
+    });
+    $("#logMore").addEventListener("click", () => { logLimit += LOG_PAGE; renderLog(); });
+
+    $("#priceHead").addEventListener("click", () => $("#priceCard").classList.toggle("open"));
+
+    $("#usageLegend").addEventListener("click", event => {
+      const item = event.target.closest(".lg2");
+      if (!item) return;
+      const key = item.dataset.key;
+      if (hiddenSeries.has(key)) hiddenSeries.delete(key); else hiddenSeries.add(key);
+      drawUsageChart(currentRange().series);
+    });
+    usageCanvas.addEventListener("mousemove", event => {
+      if (!usageGeom || !usageGeom.points.length) return;
+      const rect = usageCanvas.getBoundingClientRect();
+      const idx = nearestIndex(event.clientX - rect.left);
+      drawUsageChart(currentRange().series);
+      drawCrosshair(idx);
+      showUsageTip(idx);
+    });
+    usageCanvas.addEventListener("mouseleave", () => { drawUsageChart(currentRange().series); hideUsageTip(); });
+    window.addEventListener("resize", () => { if (currentView === "stats") drawUsageChart(currentRange().series); });
+  }
+  initStats();
+  initSettings();
+</script>
+</body>
+</html>
