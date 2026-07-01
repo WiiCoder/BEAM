@@ -51,8 +51,8 @@ OPTIONS = {
         "CFBundleName": "BEAM",
         "CFBundleDisplayName": "BEAM",
         "CFBundleIdentifier": "com.beam.app",
-        "CFBundleVersion": "0.1.0",
-        "CFBundleShortVersionString": "0.1.0",
+        "CFBundleVersion": "0.1.1",
+        "CFBundleShortVersionString": "0.1.1",
         "NSHighResolutionCapable": True,
         # focus_on_launch's fallback drives System Events via osascript to pull the
         # window forward; macOS shows this string on the one-time automation prompt.
