@@ -486,6 +486,41 @@ def claude_session_log(session_id: str) -> Path | None:
     return max(matches, key=lambda path: path.stat().st_mtime)
 
 
+def task_notification_tool_ids(obj: dict[str, Any]) -> list[str]:
+    """Launch tool-use-ids of any background-agent completions this log record delivers.
+
+    A finished background agent reports via a ``<task-notification>`` block, but that
+    block reaches the session log in one of three shapes depending on whether the main
+    agent was mid-turn when it arrived:
+
+    * a plain user message — ``message.content`` is the notification string;
+    * a ``queue-operation`` enqueue — the string sits in the top-level ``content``;
+    * a ``queued_command`` attachment — the string sits in ``attachment.prompt``.
+
+    Only the first carries a ``message``, so the earlier code (which read just
+    ``message.content``) never saw a notice that was queued while the main agent was
+    busy — the agent stayed in the running count and the UI kept showing "N 个 agent"
+    long after the sub-agent had finished. We pull the notice text from whichever field
+    carries it, and deliberately ignore assistant text and tool_results: those merely
+    quote such blocks (e.g. when a tool reads this very source file) and would otherwise
+    retire live agents by mistake.
+    """
+    carriers: list[str] = []
+    message = obj.get("message")
+    if isinstance(message, dict) and isinstance(message.get("content"), str):
+        carriers.append(message["content"])
+    if isinstance(obj.get("content"), str):
+        carriers.append(obj["content"])
+    attachment = obj.get("attachment")
+    if isinstance(attachment, dict) and isinstance(attachment.get("prompt"), str):
+        carriers.append(attachment["prompt"])
+    ids: list[str] = []
+    for text in carriers:
+        if "<task-notification>" in text:
+            ids.extend(re.findall(r"<tool-use-id>\s*([^<\s]+)", text))
+    return ids
+
+
 def claude_running_agents(session_id: str) -> int:
     """How many agents are executing in this session right now (including the main).
 
@@ -517,17 +552,15 @@ def claude_running_agents(session_id: str) -> int:
     foreground: set[str] = set()   # sync Agent/Task spawned, no result yet (main blocked)
     background: set[str] = set()   # background agents launched, not yet task-notified
     for obj in tail_jsonl_objects(path, max_lines=500):
+        # A background agent's completion (completed / failed / killed) arrives as a
+        # <task-notification>; retire it by its launch tool-use-id regardless of which
+        # record shape (user message / queue-operation / queued_command) carried it.
+        for tool_use_id in task_notification_tool_ids(obj):
+            background.discard(tool_use_id)
         message = obj.get("message")
         if not isinstance(message, dict):
             continue
         content = message.get("content")
-        if isinstance(content, str):
-            # A background agent's completion (completed / failed / killed) is delivered
-            # as a <task-notification> user message; retire it by its launch tool-use-id.
-            if "<task-notification>" in content:
-                for tool_use_id in re.findall(r"<tool-use-id>\s*([^<\s]+)", content):
-                    background.discard(tool_use_id)
-            continue
         if not isinstance(content, list):
             continue
         for item in content:
