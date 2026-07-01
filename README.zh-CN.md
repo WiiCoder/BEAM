@@ -20,11 +20,11 @@
 
 发现的会话是只读估计。状态从最近的会话事件推断：完成的回合显示为 `needs_input`，活跃的工具调用或新的用户提示显示为 `running`。Claude 的实时会话 JSON 含 `pid/status`，所以该文件存在时 Claude 状态更准确。
 
-Codex 会话不带 pid，所以存活状态从 rollout 文件本身读取（活跃的 codex 进程会保持其 `.jsonl` 打开）。状态按优先级解析：
+Codex 会话不带 pid，所以存活状态从 rollout 文件句柄读取。活跃的 codex 进程会保持当前 `.jsonl` 打开，也可能为了读取上下文继续持有较旧的 resumed-from rollout；当同一个 pid 持有多个 rollout 时，BEAM 只把该 pid 最近修改的 rollout 视为 live。状态按优先级解析：
 
 1. 出现错误事件 → `failed`。
 2. 非交互会话（`source == "mcp"`，例如 Claude Code 的后台代码审查 —— 无人参与）完成回合 → `done`，即使 codex app-server 仍持有文件。
-3. 没有进程持有 rollout 文件（窗口已关闭）→ `stale`。
+3. 没有进程持有 rollout 文件，或只作为旧上下文文件被持有 → `stale`。
 4. 否则按推断的事件状态 → `running` / `needs_input`。
 
 从打开的文件句柄解析存活状态还能得到真实 pid，所以活跃 codex 会话的终端 app（Ghostty / iTerm2 / Terminal）能被精确识别，而非靠 cwd 猜测。
@@ -147,7 +147,9 @@ python3 -m venv .venv
 
 GUI 通过 [py2app] 打包成独立、已签名的 `BEAM.app`。构建由 `setup.py`（py2app 配置）、`beam_app.py`（GUI 入口）和下面两个辅助脚本驱动。应用图标来自 `BEAM.icns`。
 
-### 快速构建（原生架构）
+默认打包使用 `./build-universal.sh`。它会生成可分发的 `universal2` app，在 Intel 和 Apple 芯片 Mac 上都原生运行。`./build.sh` 只用于本机单架构快速迭代。
+
+### 本机快速构建（原生架构）
 
 使用项目的 `.venv`，结果架构与该解释器一致（Intel Mac 上为 x86_64，Apple 芯片上为 arm64）：
 

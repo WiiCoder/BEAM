@@ -211,6 +211,10 @@ class BeamApi:
         # session id -> epoch ms the current "running" response started. Lets the GUI
         # show a live timer next to a running session. Cleared when it stops running.
         self._running_since: dict[str, float] = {}
+        # Bumped on every alias change. The background refresher snapshots this before a
+        # build and only publishes if it's unchanged afterward, so a build that began
+        # before a rename can't clobber the fresh post-rename cache with stale aliases.
+        self._alias_gen = 0
 
     def snapshot(self) -> dict[str, Any]:
         self._start_refresher()
@@ -229,7 +233,12 @@ class BeamApi:
         def loop() -> None:
             while True:
                 try:
-                    self._snap_cache = self._build_snapshot()
+                    gen = self._alias_gen
+                    snap = self._build_snapshot()
+                    # Skip publishing if a rename landed mid-build: its inline patch holds
+                    # the fresh aliases and this build would only overwrite them with old.
+                    if gen == self._alias_gen:
+                        self._snap_cache = snap
                 except Exception:
                     pass
                 time.sleep(self._REFRESH_INTERVAL)
@@ -255,7 +264,10 @@ class BeamApi:
             # Real sessions get their aggregated usage; rows without a usage match keep
             # whatever ui_task carried over (lets demo/state tasks declare their own).
             if u:
-                row["tokens"] = u["tokens"]
+                # Card shows the current context-window size (matches Claude Code's
+                # meter); the cumulative throughput stays available for the hover.
+                row["tokens"] = u["context"]
+                row["tokensTotal"] = u["tokens"]
                 row["cost"] = u["cost"]
         counts = {"idle": 0, "busy": 0, "done": 0, "fail": 0}
         projects: dict[str, str] = {}
@@ -357,6 +369,42 @@ class BeamApi:
     def open_project_terminal(self, path: str) -> dict[str, str]:
         return {"message": open_in_terminal(str(path or ""))}
 
+    def rename_project(self, path: str, name: str) -> dict[str, Any]:
+        """Set/clear a project group's display alias (keyed by its full path).
+
+        An empty name (or one equal to the folder's real name) clears the alias.
+        Patches the cached snapshot in place so the change shows on the very next
+        ``snapshot()`` call without waiting for the 2.5s refresher, and bumps
+        ``_alias_gen`` so an in-flight background build can't overwrite it with
+        pre-rename data. Patching (not a full rebuild) keeps this off the ~150ms
+        discovery path and avoids a second concurrent ``_build_snapshot``.
+        """
+        try:
+            path = str(path or "")
+            config.set_project_alias(path, str(name or ""))
+            self._alias_gen += 1
+            cache = self._snap_cache
+            if isinstance(cache, dict) and isinstance(cache.get("tasks"), list):
+                new_project = config.project_alias(path) or compact_path(path)
+                # Copy rows before mutating so a concurrent snapshot() serialization
+                # never sees a half-updated dict; swap the cache reference atomically.
+                tasks = [dict(row) for row in cache["tasks"]]
+                for row in tasks:
+                    if row.get("projectPath") == path:
+                        row["project"] = new_project
+                projects: dict[str, str] = {}
+                for row in tasks:
+                    proj = row.get("project")
+                    if proj and row.get("projectPath") and proj not in projects:
+                        projects[proj] = row["projectPath"]
+                self._snap_cache = {**cache, "tasks": tasks, "projects": projects}
+            label = str(name or "").strip()
+            if label and label != Path(path).name:
+                return {"ok": True, "message": f"已重命名为「{label}」"}
+            return {"ok": True, "message": "已恢复文件夹名"}
+        except Exception as exc:
+            return {"ok": False, "message": f"重命名失败：{exc}"}
+
     # —— right-click: project (first-level group) — new session ——
     def new_session(self, path: str, tool: str, skip_perms: bool = False) -> dict[str, str]:
         """Start a fresh session of `tool` in the project directory `path`.
@@ -444,10 +492,13 @@ class BeamApi:
         terminal = self.terminal_label(task)
         message = str(task.get("message") or "").strip()
         row_id = str(task.get("id") or task_id)
+        # 用户给该项目目录设过别名时用别名做分组名（如 backend -> coassist-backend），
+        # 否则回退文件夹名。别名进入 project 字段后，分组/字母排序/配色/显示全部自动生效。
+        project = config.project_alias(cwd) or compact_path(cwd)
         return {
             "id": row_id,
             "src": tool,
-            "project": compact_path(cwd),
+            "project": project,
             "projectPath": cwd,
             "state": semantic_status(status),
             "status": status,
@@ -456,9 +507,10 @@ class BeamApi:
             "message": message,
             "source": self.source_label(task),
             "terminal": terminal,
-            "agents": int(task.get("agents") or 1),
+            "agents": int(task.get("agents") or 0),
             "parentId": str(task.get("parent_id") or ""),
             "tokens": int(task.get("tokens") or 0),
+            "tokensTotal": int(task.get("tokens") or 0),
             "cost": float(task.get("cost") or 0.0),
             "updatedAt": str(task.get("updated_at") or ""),
             "updatedTs": timestamp_value(task.get("updated_at")),
@@ -529,6 +581,17 @@ def run(auto_close_ms: int | None = None, debug: bool = False) -> None:
     webview.start(focus_on_launch, (window,), debug=debug)
 
 
+def _focus_log(message: str) -> None:
+    path = os.environ.get("BEAM_FOCUS_LOG")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(f"{datetime.now().isoformat(timespec='milliseconds')} {message}\n")
+    except Exception:
+        pass
+
+
 def focus_on_launch(window: Any) -> None:
     """Work around the macOS bug where a terminal-launched window opens behind
     the terminal: its title bar is gray and its WKWebView swallows every click
@@ -560,12 +623,14 @@ def focus_on_launch(window: Any) -> None:
     AppKit calls are marshaled to the main thread.
     """
     try:
-        from AppKit import NSApplication, NSWorkspace
+        import AppKit
+        import Foundation
         from Foundation import YES
         from PyObjCTools import AppHelper
         from webview.platforms import cocoa
     except Exception:
         return
+    _focus_log(f"start pid={os.getpid()}")
 
     # Wait until the window is actually on screen (run loop processing), then a
     # touch longer so the first paint settles before we re-key it.
@@ -575,18 +640,34 @@ def focus_on_launch(window: Any) -> None:
     except Exception:
         time.sleep(0.6)
     time.sleep(0.25)
+    _focus_log("window shown event passed")
+
+    def browser_windows() -> list[tuple[Any, Any]]:
+        pairs: list[tuple[Any, Any]] = []
+        for inst in list(getattr(cocoa.BrowserView, "instances", {}).values()):
+            pairs.append((getattr(inst, "window", None), getattr(inst, "webview", None)))
+        native = getattr(window, "native", None)
+        if native is not None:
+            pairs.append((native, None))
+        return pairs
 
     def key_the_window() -> None:
-        for inst in list(getattr(cocoa.BrowserView, "instances", {}).values()):
-            ns_window = getattr(inst, "window", None)
-            ns_webview = getattr(inst, "webview", None)
+        keyed: set[int] = set()
+        for ns_window, ns_webview in browser_windows():
             if ns_window is None:
                 continue
             try:
+                win_id = int(ns_window.windowNumber())
+            except Exception:
+                win_id = id(ns_window)
+            if win_id in keyed:
+                continue
+            keyed.add(win_id)
+            try:
                 # App is now active + the run loop is live, so this non-key ->
                 # key transition genuinely fires becomeKeyWindow.
-                ns_window.makeKeyAndOrderFront_(None)
                 ns_window.orderFrontRegardless()
+                ns_window.makeKeyAndOrderFront_(None)
                 if ns_webview is not None:
                     ns_window.makeFirstResponder_(ns_webview)
             except Exception:
@@ -594,37 +675,101 @@ def focus_on_launch(window: Any) -> None:
 
     def is_frontmost() -> bool:
         try:
-            front = NSWorkspace.sharedWorkspace().frontmostApplication()
+            front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
             return bool(front) and front.processIdentifier() == os.getpid()
         except Exception:
             return False
 
-    def reengage() -> None:
-        app = NSApplication.sharedApplication()
-        # Force the app frontmost. The new polite activate() won't pull focus
-        # off the launching terminal; activateIgnoringOtherApps_ still does on
-        # some macOS versions (and is a no-op-ish on the ones where it doesn't).
-        try:
-            app.activateIgnoringOtherApps_(YES)
-        except Exception:
+    def has_key_window() -> bool:
+        for ns_window, _ in browser_windows():
             try:
-                app.activate()
+                if ns_window is not None and ns_window.isKeyWindow():
+                    return True
             except Exception:
                 pass
+        return False
+
+    def is_ready() -> bool:
+        return is_frontmost() and has_key_window()
+
+    def reengage() -> None:
+        app = AppKit.NSApplication.sharedApplication()
+        try:
+            app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)
+        except Exception:
+            pass
+        try:
+            app.unhide_(None)
+        except Exception:
+            pass
+        # NSRunningApplication is the path pywebview's Cocoa backend uses when it
+        # must force native dialogs forward. It is more reliable on recent macOS
+        # releases than NSApplication.activateIgnoringOtherApps_ alone.
+        try:
+            activated = AppKit.NSRunningApplication.currentApplication().activateWithOptions_(
+                AppKit.NSApplicationActivateIgnoringOtherApps
+                | AppKit.NSApplicationActivateAllWindows
+            )
+            _focus_log(f"activateWithOptions={activated}")
+        except Exception:
+            try:
+                app.activateIgnoringOtherApps_(YES)
+                _focus_log("activateIgnoringOtherApps fallback ok")
+            except Exception:
+                try:
+                    app.activate()
+                    _focus_log("activate fallback ok")
+                except Exception:
+                    pass
         key_the_window()
         try:
             app.activateIgnoringOtherApps_(YES)
         except Exception:
             pass
 
-    fallback_done = {"used": False}
+    fallback_attempts = {"count": 0}
+    max_fallback_attempts = 3
+
+    def run_system_events_script(script: str) -> None:
+        try:
+            apple_script = Foundation.NSAppleScript.alloc().initWithSource_(script)
+            _, error = apple_script.executeAndReturnError_(None)
+            if error:
+                _focus_log(f"NSAppleScript error={error}")
+            else:
+                _focus_log("NSAppleScript ok")
+                return
+        except Exception as exc:
+            _focus_log(f"NSAppleScript exception={exc!r}")
+        try:
+            kwargs: dict[str, Any] = {"timeout": 20}
+            if os.environ.get("BEAM_FOCUS_LOG"):
+                kwargs.update({"text": True, "capture_output": True})
+            else:
+                kwargs.update({"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL})
+            result = subprocess.run(["osascript", "-e", script], **kwargs)
+            _focus_log(
+                "osascript rc="
+                f"{getattr(result, 'returncode', 'unknown')} "
+                f"stdout={getattr(result, 'stdout', '')!r} "
+                f"stderr={getattr(result, 'stderr', '')!r}"
+            )
+        except Exception as exc:
+            _focus_log(f"osascript exception={exc!r}")
 
     def ensure_frontmost() -> None:
-        # If the in-process activation already won, leave System Events alone so
-        # we never trigger the automation-permission prompt unnecessarily.
-        if is_frontmost() or fallback_done["used"]:
+        # If the in-process activation already won and the native window is key,
+        # leave System Events alone so we never trigger the automation-permission
+        # prompt unnecessarily.
+        ready = is_ready()
+        _focus_log(
+            f"ensure_frontmost ready={ready} "
+            f"frontmost={is_frontmost()} key={has_key_window()} "
+            f"attempts={fallback_attempts['count']}"
+        )
+        if ready or fallback_attempts["count"] >= max_fallback_attempts:
             return
-        fallback_done["used"] = True
+        fallback_attempts["count"] += 1
 
         def worker() -> None:
             # System Events can set any process frontmost by pid, bypassing the
@@ -633,27 +778,24 @@ def focus_on_launch(window: Any) -> None:
                 'tell application "System Events" to set frontmost of '
                 f"(first process whose unix id is {os.getpid()}) to true"
             )
-            try:
-                subprocess.run(
-                    ["osascript", "-e", script],
-                    timeout=20,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-            except Exception:
-                pass
+            run_system_events_script(script)
             # Re-key once we're frontmost so the WKWebView installs mouse handling.
-            AppHelper.callAfter(key_the_window)
+            AppHelper.callAfter(reengage)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    # First pass plus a couple of retries to cover the launch-time focus race.
-    AppHelper.callAfter(reengage)
-    AppHelper.callLater(0.15, reengage)
-    AppHelper.callLater(0.4, reengage)
+    # Repeated passes cover the launch-time focus race: WebKit may finish loading,
+    # LaunchServices may activate the bundle, and TCC may show an Automation prompt
+    # in different orders across macOS releases.
+    for delay in (0.0, 0.15, 0.4, 0.9, 1.6, 2.8):
+        if delay == 0.0:
+            AppHelper.callAfter(reengage)
+        else:
+            AppHelper.callLater(delay, reengage)
     # After the in-process attempts settle, escalate to System Events if we're
-    # still stuck behind the terminal.
-    AppHelper.callLater(0.7, ensure_frontmost)
+    # still stuck behind the launching app or the window never became key.
+    for delay in (0.8, 1.8, 3.0):
+        AppHelper.callLater(delay, ensure_frontmost)
 
 
 def close_later(window: Any, auto_close_ms: int) -> None:

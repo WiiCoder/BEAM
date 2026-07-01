@@ -168,6 +168,15 @@
   .group.collapsed .caret { transform: rotate(-90deg); }
   .group.collapsed .group-body { display: none; }
   .group-head .name { font-size: 13.5px; font-weight: 750; color: var(--text); flex-shrink: 0; max-width: 52%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* inline 重命名：替换 .name 后保持同样的字号/字重，加细边框提示可编辑 */
+  .group-head .rename-input {
+    font: inherit; font-size: 13.5px; font-weight: 750; color: var(--text);
+    flex: 1 1 auto; min-width: 0; max-width: 60%;
+    background: var(--panel); border: 1px solid var(--proj, var(--accent));
+    border-radius: 7px; padding: 1px 7px; margin: -2px 0; outline: none;
+    box-shadow: 0 0 0 3px var(--proj-glow, transparent);
+    cursor: text; user-select: text; -webkit-user-select: text;
+  }
   .group-head .g-path { flex: 1; min-width: 0; text-align: right; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .group-head .count { font-size: 11px; color: #fff; background: var(--proj, var(--text-3)); border-radius: 999px; padding: 1px 8px; font-weight: 800; flex-shrink: 0; font-variant-numeric: tabular-nums; min-width: 20px; text-align: center; }
   .group-head .g-icon { width: 15px; height: 15px; display: grid; place-items: center; flex-shrink: 0; }
@@ -253,7 +262,7 @@
   @keyframes spin { to { transform: rotate(360deg); } }
 
   /* —— right-click context menu —— */
-  .ctx-menu { position: fixed; z-index: 200; min-width: 196px; max-width: 280px; padding: 6px;
+  .ctx-menu { position: fixed; z-index: 200; width: 220px; padding: 6px;
     background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
     box-shadow: 0 14px 36px rgba(0,0,0,.18), 0 2px 10px rgba(0,0,0,.08); display: none; }
   .ctx-menu.show { display: block; }
@@ -262,11 +271,12 @@
   .ctx-menu .ci { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 8px;
     font-size: 13px; color: var(--text); cursor: pointer; white-space: nowrap; }
   .ctx-menu .ci:hover { background: var(--hover); }
+  .ctx-menu .ci > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ctx-menu .ci svg { width: 15px; height: 15px; color: var(--text-2); flex-shrink: 0; }
   .ctx-menu .ci.has-sub .ci-arrow { margin-left: auto; width: 13px; height: 13px; color: var(--text-3); }
   .ctx-menu .sep { height: 1px; background: var(--border-2); margin: 5px 6px; }
   /* submenu (新会话 → Claude / Codex / OpenCode × 普通/权限) */
-  .ctx-sub { position: fixed; z-index: 201; min-width: 172px; padding: 6px;
+  .ctx-sub { position: fixed; z-index: 201; width: 184px; padding: 6px;
     background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
     box-shadow: 0 14px 36px rgba(0,0,0,.18), 0 2px 10px rgba(0,0,0,.08); display: none; }
   .ctx-sub.show { display: block; }
@@ -275,6 +285,7 @@
   .ctx-sub .ci:hover { background: var(--hover); }
   .ctx-sub .ci .ci-logo { width: 15px; height: 15px; display: inline-grid; place-items: center; flex-shrink: 0; }
   .ctx-sub .ci .ci-logo svg { width: 100%; height: 100%; display: block; }
+  .ctx-sub .ci > span:not(.ci-logo):not(.perm) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ctx-sub .ci .perm { margin-left: auto; font-size: 10px; font-weight: 700; color: var(--c-busy); }
 
   /* —— statistics —— */
@@ -783,6 +794,8 @@
   let started = false;
   let loading = false;
   let usageLoading = false;
+  let renaming = false;    // 正在 inline 编辑某个分组名：暂停自动刷新重渲染，避免输入框被冲掉
+  let pendingCommits = 0;   // >0 表示有改名提交往返在飞：抑制自动刷新避免旧快照冲掉乐观结果；计数以支持重叠提交
   let lastRenderSignature = "";
 
   const $ = selector => document.querySelector(selector);
@@ -817,6 +830,7 @@
     resume: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4"/></svg>`,
     plus: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>`,
     shield: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9.5 12l2 2 3.5-4"/></svg>`,
+    edit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>`,
   };
 
   const TOOL_LOGOS = {
@@ -872,6 +886,9 @@
   });
   list.addEventListener("click", async event => {
     const groupHead = event.target.closest(".group-head");
+    // 该分组正在 inline 改名（组头内含输入框）：点击组头或输入框只用于定位光标，绝不触发
+    // 折叠切换——否则 render(true) 会连输入框带焦点一起销毁，导致改名无法提交、renaming 卡死。
+    if (groupHead?.querySelector(".rename-input")) return;
     if (groupHead) {
       const id = groupHead.closest(".group")?.dataset.groupId;
       if (!id) return;
@@ -968,17 +985,94 @@
     return kids;
   }
 
+  // inline 重命名分组：把组头的项目名替换成输入框，回车/失焦提交，Esc 取消。
+  // 别名按真实路径存到 config.json，下次刷新由后端把 project 字段替换成别名。
+  function startRenameGroup(projName, projPath) {
+    // 仅当确有输入框在改名中才拦截；否则清掉可能残留的 renaming 标志，
+    // 避免异常态下 renaming 卡在 true 让之后所有改名都「没反应」。
+    if (renaming && list.querySelector(".rename-input")) return;
+    renaming = false;
+    // 无目录的分组（如无 cwd 的会话归到 "unknown"）改名后端会拒写、下次刷新回退，
+    // 且组头缺 path 会导致计数布局跳动——直接不允许，避免"改了又弹回"的错觉。
+    if (!projPath) return setFooter("该分组没有目录，暂不支持重命名");
+    const head = [...list.querySelectorAll(".group-head")]
+      .find(h => h.dataset.projName === projName);
+    const nameEl = head?.querySelector(".name");
+    if (!nameEl) return setFooter("找不到该分组，刷新后重试");
+    const current = nameEl.textContent;
+    const input = document.createElement("input");
+    input.className = "rename-input";
+    input.value = current;
+    input.spellcheck = false;
+    input.setAttribute("aria-label", "重命名分组");
+    nameEl.replaceWith(input);
+    renaming = true;
+    let done = false;
+    let ready = false;   // 取焦完成前挡掉伪 blur，避免输入框一插入就被立刻提交掉
+    const finish = async commit => {
+      if (done) return;
+      done = true;
+      renaming = false;
+      const value = input.value.trim();
+      if (commit && value !== current) {
+        // 乐观更新：立即把该项目的会话改成新显示名并重渲染，回车即时可见——不必等后端往返。
+        // pendingCommits 计数期间抑制自动刷新（见 loadData），提交完成后再拉权威数据对齐，
+        // 避免后端重建前的旧快照把乐观结果冲回旧名。value 为空表示恢复文件夹名。
+        const shown = value || (projPath.split("/").filter(Boolean).pop() || projPath);
+        pendingCommits++;
+        try {
+          DATA.forEach(row => { if (row.projectPath === projPath) row.project = shown; });
+          // 按后端同样规则从 DATA 重算整个 PROJECTS（组名→首个路径），而不是只补一个键——
+          // 否则同名文件夹、或改成一个已存在组名时，残留/被覆盖的键会让组头显示错误路径。
+          const nextProjects = {};
+          DATA.forEach(row => {
+            if (row.project && row.projectPath && !(row.project in nextProjects)) {
+              nextProjects[row.project] = row.projectPath;
+            }
+          });
+          PROJECTS = nextProjects;
+          // 迁移折叠态：组 id 用显示名拼成，改名后把旧 id 的折叠状态转到新 id，避免丢折叠 + 泄漏死 id。
+          const oldId = `p:project:${current}`, newId = `p:project:${shown}`;
+          if (oldId !== newId && collapsed.delete(oldId)) collapsed.add(newId);
+          lastRenderSignature = "";
+          render(true);
+          await callApi("rename_project", projPath, value);
+        } finally {
+          pendingCommits--;   // 保证复位：即便 render/callApi 抛错也不会永久卡住自动刷新
+        }
+        lastRenderSignature = "";   // project 字段已变，强制 loadData 后重渲染对齐
+        await loadData();
+      } else if (input.isConnected) {
+        // 取消或未改动：就地还原 name，避免整列重建带来的闪烁与焦点丢失
+        const span = document.createElement("span");
+        span.className = "name";
+        span.textContent = current;
+        input.replaceWith(span);
+      }
+    };
+    input.addEventListener("keydown", e => {
+      if (e.key === "Enter") { e.preventDefault(); finish(true); }
+      else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener("blur", () => { if (ready) finish(true); });
+    // 关键：把取焦推迟到本次右键菜单的 click 事件彻底结束之后。否则在 WebKit/pywebview 里
+    // focus 会被 click 收尾夺走、立刻触发 blur，使输入框一闪而过（表现为「点很多次才偶尔成功」）。
+    setTimeout(() => { input.focus(); input.select(); ready = true; }, 0);
+  }
+
   list.addEventListener("contextmenu", event => {
     const head = event.target.closest(".group-head");
     const card = event.target.closest(".card");
     if (head) {
       event.preventDefault();
       const path = head.dataset.projPath || "";
-      openMenu(head.dataset.projName || "项目", [
+      const projName = head.dataset.projName || "";
+      openMenu(projName || "项目", [
         { icon: IC.finder, label: "在访达中打开", run: () => callApi("open_project_finder", path) },
         { icon: IC.code, label: "用 VSCode 打开", run: () => callApi("open_project_vscode", path) },
         { icon: IC.term, label: "在终端中打开", run: () => callApi("open_project_terminal", path) },
         { sep: true },
+        { icon: IC.edit, label: "重命名分组", run: () => startRenameGroup(projName, path) },
         { icon: IC.plus, label: "新会话", children: newSessionChildren(path) },
       ], event.clientX, event.clientY);
       return;
@@ -1004,10 +1098,12 @@
 
   async function loadData() {
     if (loading) return;
+    if (pendingCommits > 0) return;   // 有改名提交在飞：跳过自动刷新，避免旧快照把乐观结果冲掉
     if (!window.pywebview?.api) { setFooter("连接中…"); showConnecting(); return; }
     loading = true;
     try {
       const snapshot = await window.pywebview.api.snapshot();
+      if (pendingCommits > 0) return;  // 拉取途中进入了提交：丢弃这次（可能是后端重建前的旧快照）
       DATA = snapshot.tasks || [];
       TOOLS = snapshot.tools || FALLBACK_TOOLS;
       PROJECTS = snapshot.projects || {};
@@ -1047,6 +1143,10 @@
 
   function render(force = false) {
     if (!connected) { showConnecting(); return; }
+    if (renaming) {
+      if (!force) return;    // 自动刷新：改名进行中不重建 DOM，否则输入框丢失
+      renaming = false;      // 强制渲染（切分组/折叠/筛选）：放弃当前改名，避免 renaming 卡死
+    }
     const signature = renderSignature();
     if (!force && signature === lastRenderSignature) return;
     lastRenderSignature = signature;
@@ -1163,18 +1263,19 @@
     const timerHtml = (item.state === "busy" && item.runningSince > 0)
       ? `<span class="timer" data-since="${item.runningSince}" title="本次响应已耗时">${formatElapsed(Date.now() - item.runningSince)}</span>`
       : "";
-    // 当前并发执行的 agent 数：前台 fan-out 是正在跑的子 agent（主 agent 挂起）；后台 agent
-    // 运行时主 agent 也在跑，会一并计入，所以「主 + 1 个后台 agent」会显示为 2 个 agent。
-    const agentsHtml = (item.agents > 1)
+    // 当前并发执行的子 agent 数；主 Claude agent 是这张会话卡本身，不计入徽标。
+    const agentsHtml = (item.agents > 0)
       ? `<span class="agents"><span class="mini">${"<i></i>".repeat(Math.min(item.agents, 3))}</span>${item.agents} 个 agent</span>`
       : "";
     // 父卡片上标注被它调用的子会话数（如 Claude → MCP codex）；徽标兼作展开/收起开关
     const subsHtml = (opts.childCount > 0)
       ? `<span class="subs" title="展开 / 收起子会话">${SUBFORK}${opts.childCount} 子会话${SUBCHEV}</span>`
       : "";
-    // 该会话消耗的 token（按 session 聚合）：K/M 换算后放到右列（原终端名位置），hover 看精确值与成本
+    // 该会话当前上下文窗口大小（最近一轮的 token 足迹，对齐 Claude Code 的实时计）：K/M
+    // 换算后放到右列（原终端名位置），hover 看精确值、累计吞吐与成本
+    const tokensTotal = item.tokensTotal || item.tokens;
     const tokensHtml = (item.tokens > 0)
-      ? `<div class="tokens" title="${commaNum(item.tokens)} tokens · 成本 ${money(item.cost || 0, 2)}"><b>${formatNum(item.tokens)}</b> <span class="tu">tokens</span></div>`
+      ? `<div class="tokens" title="当前上下文 ${commaNum(item.tokens)} tokens · 累计吞吐 ${commaNum(tokensTotal)} · 成本 ${money(item.cost || 0, 2)}"><b>${formatNum(item.tokens)}</b> <span class="tu">tokens</span></div>`
       : "";
     // 右列按分组维度只展示其一：按 CLI 分组显示项目名，否则显示品牌（logo + 名称）
     let identInner;

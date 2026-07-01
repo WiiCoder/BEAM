@@ -660,6 +660,7 @@ def session_usage(now_ms: int | None = None) -> dict[str, dict[str, Any]]:
     records = _load_records(_default_since(now_ms), pricing)
 
     out: dict[str, dict[str, Any]] = {}
+    latest_ts: dict[str, int] = {}
     for rec in records:
         sid = rec.get("sessionId")
         if not sid:
@@ -670,6 +671,7 @@ def session_usage(now_ms: int | None = None) -> dict[str, dict[str, Any]]:
             agg = out[key] = {
                 "tokens": 0, "input": 0, "output": 0,
                 "cacheWrite": 0, "cacheRead": 0, "cost": 0.0, "requests": 0,
+                "context": 0,
             }
         agg["tokens"] += _tokens_of(rec)
         agg["input"] += rec["input"]
@@ -678,6 +680,16 @@ def session_usage(now_ms: int | None = None) -> dict[str, dict[str, Any]]:
         agg["cacheRead"] += rec["cacheRead"]
         agg["cost"] += rec["cost"]
         agg["requests"] += 1
+        # `context` = the latest request's footprint (input + both cache sides + output),
+        # which tracks the session's *current* context-window size — what Claude Code's
+        # meter shows. The cumulative `tokens` instead re-counts the cached prefix that
+        # every turn re-reads, so a 90k-context session sums to ~686k across a dozen
+        # turns; the card shows this `context` so the two line up. Latest (not peak) so a
+        # /compact that shrinks the window is reflected, matching Claude Code.
+        ts = int(rec.get("ts") or 0)
+        if ts >= latest_ts.get(key, -1):
+            latest_ts[key] = ts
+            agg["context"] = rec["input"] + rec["cacheRead"] + rec["cacheWrite"] + rec["output"]
     for agg in out.values():
         agg["cost"] = round(agg["cost"], 4)
     return out
