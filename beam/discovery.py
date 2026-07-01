@@ -13,6 +13,7 @@ from . import config
 from .state import pid_exists
 from .terminal import (
     ancestor_pids,
+    codex_live_pids_by_cwd,
     enrich_task_location,
     opencode_live_dirs,
     process_parent_map,
@@ -88,43 +89,230 @@ def link_subsessions(tasks: dict[str, dict[str, Any]]) -> None:
 
 def discover_codex() -> list[dict[str, Any]]:
     root = config.codex_sessions_dir()
-    if not root.exists():
+    files = recent_files(root, "*.jsonl")[:MAX_PER_TOOL] if root.exists() else []
+    threads = recent_codex_threads()
+    paths = unique_paths(
+        files
+        + [
+            Path(str(row["rollout_path"]))
+            for row in threads
+            if str(row.get("rollout_path") or "")
+        ]
+    )
+    if not paths and not threads:
         return []
-    files = recent_files(root, "*.jsonl")[:MAX_PER_TOOL]
     # One bulk lsof: which rollout files are still held open (i.e. window alive).
-    holders = session_holder_pids(files)
-    tasks = []
+    holders = session_holder_pids(paths)
+    live_pids_by_cwd = codex_live_pids_by_cwd() if threads else {}
+    latest_thread_by_cwd = latest_codex_thread_by_cwd(threads)
+    tasks: dict[str, dict[str, Any]] = {}
+    for row in threads:
+        task = codex_task_from_thread(row, holders, live_pids_by_cwd, latest_thread_by_cwd)
+        if task:
+            tasks[task["id"]] = task
     for path in files:
-        meta = first_jsonl_payload(path, wanted_type="session_meta")
-        cwd = str(meta.get("cwd") or "")
-        session_id = str(meta.get("session_id") or meta.get("id") or path.stem)
-        prompt = first_codex_user_prompt(path)
-        updated = datetime.fromtimestamp(path.stat().st_mtime)
-        pid = holders.get(str(path), 0)
-        # source == "mcp" means codex was spawned programmatically (e.g. Claude Code's
-        # background code review), so no human is attached to prompt — a finished turn
-        # is "done", not "needs_input".
-        interactive = str(meta.get("source") or "") != "mcp"
-        events = tail_jsonl_objects(path, max_lines=200)
+        task = codex_task_from_rollout(path, holders)
+        tasks.setdefault(task["id"], task)
+    return sorted(tasks.values(), key=lambda task: str(task.get("updated_at") or ""), reverse=True)[:MAX_PER_TOOL]
+
+
+def codex_task_from_rollout(path: Path, holders: dict[str, int]) -> dict[str, Any]:
+    meta = first_jsonl_payload(path, wanted_type="session_meta")
+    cwd = str(meta.get("cwd") or "")
+    session_id = str(meta.get("session_id") or meta.get("id") or path.stem)
+    prompt = first_codex_user_prompt(path)
+    updated = datetime.fromtimestamp(path.stat().st_mtime)
+    pid = holders.get(str(path), 0)
+    # source == "mcp" means codex was spawned programmatically (e.g. Claude Code's
+    # background code review), so no human is attached to prompt — a finished turn
+    # is "done", not "needs_input".
+    interactive = str(meta.get("source") or "") != "mcp"
+    events = tail_jsonl_objects(path, max_lines=200)
+    status = codex_status(events, alive=pid > 0, interactive=interactive)
+    # Time a running turn from its true start (the rollout's task_started) so the GUI
+    # timer is exact and survives a restart, mirroring Claude's statusUpdatedAt.
+    status_changed = codex_turn_started_at(events) if status == "running" else None
+    return discovered_task(
+        tool="codex",
+        task_id=f"session:codex:{session_id}",
+        title=prompt or NEW_CHAT_TITLE,
+        cwd=cwd,
+        status=status,
+        message="Codex status inferred from session events",
+        updated_at=updated,
+        source=str(path),
+        pid=pid,
+        status_changed_at=status_changed,
+    )
+
+
+def codex_task_from_thread(
+    row: dict[str, Any],
+    holders: dict[str, int],
+    live_pids_by_cwd: dict[str, int],
+    latest_thread_by_cwd: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    path_text = str(row.get("rollout_path") or "")
+    path = Path(path_text) if path_text else None
+    meta = first_jsonl_payload(path, wanted_type="session_meta") if path and path.exists() else {}
+    session_id = str(row.get("id") or meta.get("session_id") or meta.get("id") or (path.stem if path else ""))
+    if not session_id:
+        return None
+    cwd = str(row.get("cwd") or meta.get("cwd") or "")
+    prompt = first_codex_user_prompt(path) if path and path.exists() else ""
+    title = prompt or codex_thread_title(row) or NEW_CHAT_TITLE
+    updated = parse_epoch(row.get("sort_ms")) or parse_epoch(row.get("updated_ms"))
+    if not updated and path:
+        try:
+            updated = datetime.fromtimestamp(path.stat().st_mtime)
+        except OSError:
+            pass
+    updated = updated or datetime.now()
+
+    pid = holders.get(path_text, 0)
+    cwd_key = cwd.rstrip("/")
+    latest = latest_thread_by_cwd.get(cwd_key)
+    if latest and latest.get("id") == row.get("id") and not pid:
+        pid = live_pids_by_cwd.get(cwd_key, 0)
+    elif latest and latest.get("id") != row.get("id") and pid == live_pids_by_cwd.get(cwd_key):
+        # `/new` creates the next thread before it has a meaningful rollout body. In
+        # that gap, Codex may still hold the previous rollout open for context; keep
+        # that old rollout stale and move the live pid to the newer thread.
+        pid = 0
+
+    events = tail_jsonl_objects(path, max_lines=200) if path and path.exists() else []
+    interactive = str(row.get("source") or meta.get("source") or "") != "mcp"
+    if events:
         status = codex_status(events, alive=pid > 0, interactive=interactive)
-        # Time a running turn from its true start (the rollout's task_started) so the GUI
-        # timer is exact and survives a restart, mirroring Claude's statusUpdatedAt.
-        status_changed = codex_turn_started_at(events) if status == "running" else None
-        tasks.append(
-            discovered_task(
-                tool="codex",
-                task_id=f"session:codex:{session_id}",
-                title=prompt or f"{project_name(cwd)} · Codex session",
-                cwd=cwd,
-                status=status,
-                message="Codex status inferred from session events",
-                updated_at=updated,
-                source=str(path),
-                pid=pid,
-                status_changed_at=status_changed,
-            )
-        )
-    return tasks
+    elif not interactive:
+        status = "done"
+    else:
+        status = "needs_input" if pid > 0 else "stale"
+    status_changed = codex_turn_started_at(events) if status == "running" else None
+    return discovered_task(
+        tool="codex",
+        task_id=f"session:codex:{session_id}",
+        title=title,
+        cwd=cwd,
+        status=status,
+        message="Codex status inferred from thread state",
+        updated_at=updated,
+        source=path_text or str(row.get("db_path") or ""),
+        pid=pid,
+        status_changed_at=status_changed,
+    )
+
+
+def recent_codex_threads() -> list[dict[str, Any]]:
+    cutoff_ms = int((datetime.now() - timedelta(hours=DISCOVERY_WINDOW_HOURS)).timestamp() * 1000)
+    rows: list[dict[str, Any]] = []
+    for db_path in codex_state_db_paths():
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            conn.row_factory = sqlite3.Row
+            result = conn.execute(
+                """
+                select
+                    id,
+                    rollout_path,
+                    cwd,
+                    title,
+                    first_user_message,
+                    source,
+                    preview,
+                    coalesce(nullif(updated_at_ms, 0), updated_at * 1000) as updated_ms,
+                    coalesce(
+                        nullif(recency_at_ms, 0),
+                        nullif(updated_at_ms, 0),
+                        updated_at * 1000
+                    ) as sort_ms
+                from threads
+                where archived = 0
+                  and coalesce(
+                        nullif(recency_at_ms, 0),
+                        nullif(updated_at_ms, 0),
+                        updated_at * 1000
+                    ) >= ?
+                order by sort_ms desc
+                limit ?
+                """,
+                (cutoff_ms, MAX_PER_TOOL * 2),
+            ).fetchall()
+        except sqlite3.Error:
+            continue
+        finally:
+            try:
+                conn.close()
+            except UnboundLocalError:
+                pass
+        for row in result:
+            item = dict(row)
+            if not codex_rollout_path_is_safe(str(item.get("rollout_path") or "")):
+                continue
+            item["db_path"] = str(db_path)
+            rows.append(item)
+
+    deduped: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        key = str(row.get("id") or row.get("rollout_path") or "")
+        if not key:
+            continue
+        current = deduped.get(key)
+        if current is None or int(row.get("sort_ms") or 0) >= int(current.get("sort_ms") or 0):
+            deduped[key] = row
+    return sorted(deduped.values(), key=lambda row: int(row.get("sort_ms") or 0), reverse=True)[:MAX_PER_TOOL]
+
+
+def codex_state_db_paths() -> list[Path]:
+    home = config.codex_sessions_dir().parent
+    if not home.exists():
+        return []
+    paths = [path for path in home.glob("state_*.sqlite") if path.is_file()]
+    return sorted(paths, key=lambda path: path.stat().st_mtime, reverse=True)
+
+
+def latest_codex_thread_by_cwd(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    latest: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        cwd = str(row.get("cwd") or "").rstrip("/")
+        if not cwd:
+            continue
+        current = latest.get(cwd)
+        if current is None or int(row.get("sort_ms") or 0) >= int(current.get("sort_ms") or 0):
+            latest[cwd] = row
+    return latest
+
+
+def codex_thread_title(row: dict[str, Any]) -> str:
+    for key in ("first_user_message", "title", "preview"):
+        candidate = clean_title_text(row.get(key))
+        if is_meaningful_user_prompt(candidate):
+            return candidate
+    return ""
+
+
+def unique_paths(paths: list[Path]) -> list[Path]:
+    result: list[Path] = []
+    seen: set[str] = set()
+    for path in paths:
+        text = str(path)
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        result.append(path)
+    return result
+
+
+def codex_rollout_path_is_safe(value: str) -> bool:
+    if not value:
+        return False
+    try:
+        root = config.codex_sessions_dir().resolve(strict=False)
+        path = Path(value).expanduser().resolve(strict=False)
+        path.relative_to(root)
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def discover_claude() -> list[dict[str, Any]]:

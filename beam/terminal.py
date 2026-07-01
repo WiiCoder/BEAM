@@ -57,6 +57,8 @@ def focus_task_terminal(task: dict[str, Any]) -> str:
 # short TTL keeps the (~100ms) lsof off the 2.5s snapshot poll's hot path.
 _HOLDER_CACHE: dict[str, Any] = {"at": 0.0, "map": {}}
 _HOLDER_TTL = 5.0
+_CODEX_PIDS_BY_CWD_CACHE: dict[str, Any] = {"at": 0.0, "pids": {}}
+_CODEX_PIDS_BY_CWD_TTL = 5.0
 
 
 def session_holder_pids(paths: list[Path]) -> dict[str, int]:
@@ -119,6 +121,28 @@ def _latest_rollout_per_pid(open_files: dict[str, int]) -> dict[str, int]:
         if current is None or (mtime, path) > current:
             newest[pid] = (mtime, path)
     return {path: pid for pid, (_, path) in newest.items()}
+
+
+def codex_live_pids_by_cwd() -> dict[str, int]:
+    """Working directory -> codex pid for currently-running codex sessions."""
+    now = time.monotonic()
+    if now - _CODEX_PIDS_BY_CWD_CACHE["at"] < _CODEX_PIDS_BY_CWD_TTL:
+        return _CODEX_PIDS_BY_CWD_CACHE["pids"]
+    pids: dict[str, int] = {}
+    for proc in list_processes():
+        if not _is_codex_process(proc.get("args", "")):
+            continue
+        cwd = cwd_for_pid(proc["pid"])
+        if cwd:
+            pids.setdefault(cwd.rstrip("/"), proc["pid"])
+    _CODEX_PIDS_BY_CWD_CACHE["at"] = now
+    _CODEX_PIDS_BY_CWD_CACHE["pids"] = pids
+    return pids
+
+
+def _is_codex_process(args: str) -> bool:
+    argv0 = args.split(None, 1)[0] if args else ""
+    return Path(argv0).name == "codex"
 
 
 # opencode keeps every session in one shared SQLite db, so there is no per-session
