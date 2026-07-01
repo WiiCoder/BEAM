@@ -175,6 +175,7 @@
     background: var(--panel); border: 1px solid var(--proj, var(--accent));
     border-radius: 7px; padding: 1px 7px; margin: -2px 0; outline: none;
     box-shadow: 0 0 0 3px var(--proj-glow, transparent);
+    cursor: text; user-select: text; -webkit-user-select: text;
   }
   .group-head .g-path { flex: 1; min-width: 0; text-align: right; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .group-head .count { font-size: 11px; color: #fff; background: var(--proj, var(--text-3)); border-radius: 999px; padding: 1px 8px; font-weight: 800; flex-shrink: 0; font-variant-numeric: tabular-nums; min-width: 20px; text-align: center; }
@@ -792,6 +793,7 @@
   let loading = false;
   let usageLoading = false;
   let renaming = false;    // 正在 inline 编辑某个分组名：暂停自动刷新重渲染，避免输入框被冲掉
+  let pendingCommits = 0;   // >0 表示有改名提交往返在飞：抑制自动刷新避免旧快照冲掉乐观结果；计数以支持重叠提交
   let lastRenderSignature = "";
 
   const $ = selector => document.querySelector(selector);
@@ -882,6 +884,9 @@
   });
   list.addEventListener("click", async event => {
     const groupHead = event.target.closest(".group-head");
+    // 该分组正在 inline 改名（组头内含输入框）：点击组头或输入框只用于定位光标，绝不触发
+    // 折叠切换——否则 render(true) 会连输入框带焦点一起销毁，导致改名无法提交、renaming 卡死。
+    if (groupHead?.querySelector(".rename-input")) return;
     if (groupHead) {
       const id = groupHead.closest(".group")?.dataset.groupId;
       if (!id) return;
@@ -981,7 +986,13 @@
   // inline 重命名分组：把组头的项目名替换成输入框，回车/失焦提交，Esc 取消。
   // 别名按真实路径存到 config.json，下次刷新由后端把 project 字段替换成别名。
   function startRenameGroup(projName, projPath) {
-    if (renaming) return;
+    // 仅当确有输入框在改名中才拦截；否则清掉可能残留的 renaming 标志，
+    // 避免异常态下 renaming 卡在 true 让之后所有改名都「没反应」。
+    if (renaming && list.querySelector(".rename-input")) return;
+    renaming = false;
+    // 无目录的分组（如无 cwd 的会话归到 "unknown"）改名后端会拒写、下次刷新回退，
+    // 且组头缺 path 会导致计数布局跳动——直接不允许，避免"改了又弹回"的错觉。
+    if (!projPath) return setFooter("该分组没有目录，暂不支持重命名");
     const head = [...list.querySelectorAll(".group-head")]
       .find(h => h.dataset.projName === projName);
     const nameEl = head?.querySelector(".name");
@@ -1002,8 +1013,32 @@
       renaming = false;
       const value = input.value.trim();
       if (commit && value !== current) {
-        await callApi("rename_project", projPath, value);
-        lastRenderSignature = "";   // project 字段会变，强制下次重渲染
+        // 乐观更新：立即把该项目的会话改成新显示名并重渲染，回车即时可见——不必等后端往返。
+        // pendingCommits 计数期间抑制自动刷新（见 loadData），提交完成后再拉权威数据对齐，
+        // 避免后端重建前的旧快照把乐观结果冲回旧名。value 为空表示恢复文件夹名。
+        const shown = value || (projPath.split("/").filter(Boolean).pop() || projPath);
+        pendingCommits++;
+        try {
+          DATA.forEach(row => { if (row.projectPath === projPath) row.project = shown; });
+          // 按后端同样规则从 DATA 重算整个 PROJECTS（组名→首个路径），而不是只补一个键——
+          // 否则同名文件夹、或改成一个已存在组名时，残留/被覆盖的键会让组头显示错误路径。
+          const nextProjects = {};
+          DATA.forEach(row => {
+            if (row.project && row.projectPath && !(row.project in nextProjects)) {
+              nextProjects[row.project] = row.projectPath;
+            }
+          });
+          PROJECTS = nextProjects;
+          // 迁移折叠态：组 id 用显示名拼成，改名后把旧 id 的折叠状态转到新 id，避免丢折叠 + 泄漏死 id。
+          const oldId = `p:project:${current}`, newId = `p:project:${shown}`;
+          if (oldId !== newId && collapsed.delete(oldId)) collapsed.add(newId);
+          lastRenderSignature = "";
+          render(true);
+          await callApi("rename_project", projPath, value);
+        } finally {
+          pendingCommits--;   // 保证复位：即便 render/callApi 抛错也不会永久卡住自动刷新
+        }
+        lastRenderSignature = "";   // project 字段已变，强制 loadData 后重渲染对齐
         await loadData();
       } else if (input.isConnected) {
         // 取消或未改动：就地还原 name，避免整列重建带来的闪烁与焦点丢失
@@ -1061,10 +1096,12 @@
 
   async function loadData() {
     if (loading) return;
+    if (pendingCommits > 0) return;   // 有改名提交在飞：跳过自动刷新，避免旧快照把乐观结果冲掉
     if (!window.pywebview?.api) { setFooter("连接中…"); showConnecting(); return; }
     loading = true;
     try {
       const snapshot = await window.pywebview.api.snapshot();
+      if (pendingCommits > 0) return;  // 拉取途中进入了提交：丢弃这次（可能是后端重建前的旧快照）
       DATA = snapshot.tasks || [];
       TOOLS = snapshot.tools || FALLBACK_TOOLS;
       PROJECTS = snapshot.projects || {};
@@ -1104,7 +1141,10 @@
 
   function render(force = false) {
     if (!connected) { showConnecting(); return; }
-    if (renaming && !force) return;   // inline 改名中：自动刷新不重建 DOM，否则输入框丢失
+    if (renaming) {
+      if (!force) return;    // 自动刷新：改名进行中不重建 DOM，否则输入框丢失
+      renaming = false;      // 强制渲染（切分组/折叠/筛选）：放弃当前改名，避免 renaming 卡死
+    }
     const signature = renderSignature();
     if (!force && signature === lastRenderSignature) return;
     lastRenderSignature = signature;
@@ -1221,9 +1261,8 @@
     const timerHtml = (item.state === "busy" && item.runningSince > 0)
       ? `<span class="timer" data-since="${item.runningSince}" title="本次响应已耗时">${formatElapsed(Date.now() - item.runningSince)}</span>`
       : "";
-    // 当前并发执行的 agent 数：前台 fan-out 是正在跑的子 agent（主 agent 挂起）；后台 agent
-    // 运行时主 agent 也在跑，会一并计入，所以「主 + 1 个后台 agent」会显示为 2 个 agent。
-    const agentsHtml = (item.agents > 1)
+    // 当前并发执行的子 agent 数；主 Claude agent 是这张会话卡本身，不计入徽标。
+    const agentsHtml = (item.agents > 0)
       ? `<span class="agents"><span class="mini">${"<i></i>".repeat(Math.min(item.agents, 3))}</span>${item.agents} 个 agent</span>`
       : "";
     // 父卡片上标注被它调用的子会话数（如 Claude → MCP codex）；徽标兼作展开/收起开关
