@@ -90,7 +90,10 @@ def link_subsessions(tasks: dict[str, dict[str, Any]]) -> None:
 def discover_codex() -> list[dict[str, Any]]:
     root = config.codex_sessions_dir()
     files = recent_files(root, "*.jsonl")[:MAX_PER_TOOL] if root.exists() else []
-    threads = recent_codex_threads()
+    resume_signals = latest_codex_resume_signals()
+    threads = recent_codex_threads(set(resume_signals))
+    for row in threads:
+        row["resume_at_ms"] = resume_signals.get(str(row.get("id") or ""), 0)
     paths = unique_paths(
         files
         + [
@@ -105,9 +108,10 @@ def discover_codex() -> list[dict[str, Any]]:
     holders = session_holder_pids(paths)
     live_pids_by_cwd = codex_live_pids_by_cwd() if threads else {}
     latest_thread_by_cwd = latest_codex_thread_by_cwd(threads)
+    active_thread_by_cwd = active_codex_thread_by_cwd(threads, resume_signals, latest_thread_by_cwd)
     tasks: dict[str, dict[str, Any]] = {}
     for row in threads:
-        task = codex_task_from_thread(row, holders, live_pids_by_cwd, latest_thread_by_cwd)
+        task = codex_task_from_thread(row, holders, live_pids_by_cwd, active_thread_by_cwd)
         if task:
             tasks[task["id"]] = task
     for path in files:
@@ -150,7 +154,7 @@ def codex_task_from_thread(
     row: dict[str, Any],
     holders: dict[str, int],
     live_pids_by_cwd: dict[str, int],
-    latest_thread_by_cwd: dict[str, dict[str, Any]],
+    active_thread_by_cwd: dict[str, dict[str, Any]],
 ) -> dict[str, Any] | None:
     path_text = str(row.get("rollout_path") or "")
     path = Path(path_text) if path_text else None
@@ -161,7 +165,8 @@ def codex_task_from_thread(
     cwd = str(row.get("cwd") or meta.get("cwd") or "")
     prompt = first_codex_user_prompt(path) if path and path.exists() else ""
     title = prompt or codex_thread_title(row) or NEW_CHAT_TITLE
-    updated = parse_epoch(row.get("sort_ms")) or parse_epoch(row.get("updated_ms"))
+    activity_ms = max(int(row.get("sort_ms") or 0), int(row.get("resume_at_ms") or 0))
+    updated = parse_epoch(activity_ms) or parse_epoch(row.get("updated_ms"))
     if not updated and path:
         try:
             updated = datetime.fromtimestamp(path.stat().st_mtime)
@@ -171,7 +176,7 @@ def codex_task_from_thread(
 
     pid = holders.get(path_text, 0)
     cwd_key = cwd.rstrip("/")
-    latest = latest_thread_by_cwd.get(cwd_key)
+    latest = active_thread_by_cwd.get(cwd_key)
     if latest and latest.get("id") == row.get("id") and not pid:
         pid = live_pids_by_cwd.get(cwd_key, 0)
     elif latest and latest.get("id") != row.get("id") and pid == live_pids_by_cwd.get(cwd_key):
@@ -203,15 +208,27 @@ def codex_task_from_thread(
     )
 
 
-def recent_codex_threads() -> list[dict[str, Any]]:
+def recent_codex_threads(extra_ids: set[str] | None = None) -> list[dict[str, Any]]:
     cutoff_ms = int((datetime.now() - timedelta(hours=DISCOVERY_WINDOW_HOURS)).timestamp() * 1000)
+    extra_ids = {sid for sid in (extra_ids or set()) if re.fullmatch(r"[0-9a-fA-F-]{36}", sid)}
+    extra_id_list = sorted(extra_ids)
     rows: list[dict[str, Any]] = []
     for db_path in codex_state_db_paths():
         try:
             conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
             conn.row_factory = sqlite3.Row
+            extra_clause = ""
+            extra_order_clause = ""
+            params: list[Any] = [cutoff_ms]
+            if extra_id_list:
+                placeholders = ",".join("?" for _ in extra_id_list)
+                extra_clause = f" or id in ({placeholders})"
+                extra_order_clause = f"case when id in ({placeholders}) then 0 else 1 end,"
+                params.extend(extra_id_list)
+                params.extend(extra_id_list)
+            params.append(MAX_PER_TOOL * 2 + len(extra_id_list))
             result = conn.execute(
-                """
+                f"""
                 select
                     id,
                     rollout_path,
@@ -228,15 +245,18 @@ def recent_codex_threads() -> list[dict[str, Any]]:
                     ) as sort_ms
                 from threads
                 where archived = 0
-                  and coalesce(
+                  and (
+                    coalesce(
                         nullif(recency_at_ms, 0),
                         nullif(updated_at_ms, 0),
                         updated_at * 1000
                     ) >= ?
-                order by sort_ms desc
+                    {extra_clause}
+                  )
+                order by {extra_order_clause} sort_ms desc
                 limit ?
                 """,
-                (cutoff_ms, MAX_PER_TOOL * 2),
+                params,
             ).fetchall()
         except sqlite3.Error:
             continue
@@ -260,7 +280,55 @@ def recent_codex_threads() -> list[dict[str, Any]]:
         current = deduped.get(key)
         if current is None or int(row.get("sort_ms") or 0) >= int(current.get("sort_ms") or 0):
             deduped[key] = row
-    return sorted(deduped.values(), key=lambda row: int(row.get("sort_ms") or 0), reverse=True)[:MAX_PER_TOOL]
+    ordered = sorted(
+        deduped.values(),
+        key=lambda row: (str(row.get("id") or "") in extra_ids, int(row.get("sort_ms") or 0)),
+        reverse=True,
+    )
+    return ordered[: MAX_PER_TOOL + len(extra_ids)]
+
+
+def latest_codex_resume_signals() -> dict[str, int]:
+    """thread id -> latest `/resume` timestamp in ms, read from Codex app logs."""
+    signals: dict[str, int] = {}
+    for db_path in codex_logs_db_paths():
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            rows = conn.execute(
+                """
+                select thread_id, ts, ts_nanos
+                from logs
+                where target = 'codex_app_server::thread_state'
+                  and feedback_log_body like '%rpc.method="thread/resume"%'
+                order by ts desc, ts_nanos desc
+                limit 100
+                """
+            ).fetchall()
+        except sqlite3.Error:
+            continue
+        finally:
+            try:
+                conn.close()
+            except UnboundLocalError:
+                pass
+        for thread_id, ts, ts_nanos in rows:
+            thread_id = str(thread_id or "")
+            if not re.fullmatch(r"[0-9a-fA-F-]{36}", thread_id):
+                continue
+            try:
+                at_ms = int(ts) * 1000 + int(ts_nanos or 0) // 1_000_000
+            except (TypeError, ValueError):
+                continue
+            signals[thread_id] = max(at_ms, signals.get(thread_id, 0))
+    return signals
+
+
+def codex_logs_db_paths() -> list[Path]:
+    home = config.codex_sessions_dir().parent
+    if not home.exists():
+        return []
+    paths = [path for path in home.glob("logs_*.sqlite") if path.is_file()]
+    return sorted(paths, key=lambda path: path.stat().st_mtime, reverse=True)
 
 
 def codex_state_db_paths() -> list[Path]:
@@ -281,6 +349,30 @@ def latest_codex_thread_by_cwd(rows: list[dict[str, Any]]) -> dict[str, dict[str
         if current is None or int(row.get("sort_ms") or 0) >= int(current.get("sort_ms") or 0):
             latest[cwd] = row
     return latest
+
+
+def active_codex_thread_by_cwd(
+    rows: list[dict[str, Any]],
+    resume_signals: dict[str, int],
+    fallback: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    active = dict(fallback)
+    for row in rows:
+        thread_id = str(row.get("id") or "")
+        resumed_at = resume_signals.get(thread_id)
+        if not resumed_at:
+            continue
+        cwd = str(row.get("cwd") or "").rstrip("/")
+        if not cwd:
+            continue
+        current = active.get(cwd)
+        current_id = str(current.get("id") or "") if current else ""
+        current_activity_at = int(current.get("sort_ms") or 0) if current else 0
+        current_resumed_at = resume_signals.get(current_id, 0)
+        current_signal_at = max(current_activity_at, current_resumed_at)
+        if current is None or resumed_at >= current_signal_at:
+            active[cwd] = row
+    return active
 
 
 def codex_thread_title(row: dict[str, Any]) -> str:
