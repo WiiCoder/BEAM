@@ -262,7 +262,7 @@
   @keyframes spin { to { transform: rotate(360deg); } }
 
   /* —— right-click context menu —— */
-  .ctx-menu { position: fixed; z-index: 200; min-width: 196px; max-width: 280px; padding: 6px;
+  .ctx-menu { position: fixed; z-index: 200; width: 220px; padding: 6px;
     background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
     box-shadow: 0 14px 36px rgba(0,0,0,.18), 0 2px 10px rgba(0,0,0,.08); display: none; }
   .ctx-menu.show { display: block; }
@@ -271,11 +271,12 @@
   .ctx-menu .ci { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 8px;
     font-size: 13px; color: var(--text); cursor: pointer; white-space: nowrap; }
   .ctx-menu .ci:hover { background: var(--hover); }
+  .ctx-menu .ci > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ctx-menu .ci svg { width: 15px; height: 15px; color: var(--text-2); flex-shrink: 0; }
   .ctx-menu .ci.has-sub .ci-arrow { margin-left: auto; width: 13px; height: 13px; color: var(--text-3); }
   .ctx-menu .sep { height: 1px; background: var(--border-2); margin: 5px 6px; }
   /* submenu (新会话 → Claude / Codex / OpenCode × 普通/权限) */
-  .ctx-sub { position: fixed; z-index: 201; min-width: 172px; padding: 6px;
+  .ctx-sub { position: fixed; z-index: 201; width: 184px; padding: 6px;
     background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
     box-shadow: 0 14px 36px rgba(0,0,0,.18), 0 2px 10px rgba(0,0,0,.08); display: none; }
   .ctx-sub.show { display: block; }
@@ -284,6 +285,7 @@
   .ctx-sub .ci:hover { background: var(--hover); }
   .ctx-sub .ci .ci-logo { width: 15px; height: 15px; display: inline-grid; place-items: center; flex-shrink: 0; }
   .ctx-sub .ci .ci-logo svg { width: 100%; height: 100%; display: block; }
+  .ctx-sub .ci > span:not(.ci-logo):not(.perm) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ctx-sub .ci .perm { margin-left: auto; font-size: 10px; font-weight: 700; color: var(--c-busy); }
 
   /* —— statistics —— */

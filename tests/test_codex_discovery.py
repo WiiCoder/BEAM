@@ -78,8 +78,10 @@ class CodexDiscoveryTests(unittest.TestCase):
 
         self.assertEqual(tasks["session:codex:new"]["pid"], 123)
         self.assertEqual(tasks["session:codex:new"]["status"], "running")
+        self.assertEqual(tasks["session:codex:new"]["title"], "fix stale codex session")
         self.assertEqual(tasks["session:codex:old"]["pid"], 0)
         self.assertEqual(tasks["session:codex:old"]["status"], "stale")
+        self.assertEqual(tasks["session:codex:old"]["title"], "release BEAM.app")
 
 
 if __name__ == "__main__":

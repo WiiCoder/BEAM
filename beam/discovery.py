@@ -23,6 +23,7 @@ from .terminal import (
 DISCOVERY_WINDOW_HOURS = int(os.environ.get("BEAM_DISCOVERY_HOURS", "24"))
 ACTIVE_MINUTES = int(os.environ.get("BEAM_ACTIVE_MINUTES", "20"))
 MAX_PER_TOOL = int(os.environ.get("BEAM_MAX_DISCOVERED", "8"))
+NEW_CHAT_TITLE = "New Chat"
 
 
 def discover_tasks() -> dict[str, dict[str, Any]]:
@@ -136,8 +137,10 @@ def discover_claude() -> list[dict[str, Any]]:
             except (OSError, json.JSONDecodeError):
                 continue
             cwd = str(obj.get("cwd") or "")
-            session_id = str(obj.get("sessionId") or path.stem)
-            prompt = claude_prompt_for_session(session_id)
+            status_session_id = str(obj.get("sessionId") or path.stem)
+            log_path = latest_claude_project_log(cwd) or claude_session_log(status_session_id)
+            session_id = claude_log_session_id(log_path) if log_path else status_session_id
+            prompt = first_claude_user_prompt(log_path) if log_path else ""
             raw_status = str(obj.get("status") or "unknown")
             pid = obj.get("pid")
             updated = parse_time(obj.get("updatedAt") or obj.get("statusUpdatedAt")) or datetime.fromtimestamp(path.stat().st_mtime)
@@ -150,7 +153,7 @@ def discover_claude() -> list[dict[str, Any]]:
                 discovered_task(
                     tool="claude",
                     task_id=f"session:claude:{session_id}",
-                    title=prompt or f"{project_name(cwd)} · Claude session",
+                    title=prompt or NEW_CHAT_TITLE,
                     cwd=cwd,
                     status=status,
                     message=f"Claude status: {raw_status}",
@@ -168,9 +171,11 @@ def discover_claude() -> list[dict[str, Any]]:
     if not project_root.exists():
         return []
     for path in recent_files(project_root, "*.jsonl")[:MAX_PER_TOOL]:
+        if path.parent.name == "subagents":
+            continue
         meta = first_claude_jsonl_meta(path)
         cwd = str(meta.get("cwd") or decode_claude_project_path(path.parent.name))
-        session_id = str(meta.get("sessionId") or path.stem)
+        session_id = claude_log_session_id(path)
         prompt = first_claude_user_prompt(path)
         updated = datetime.fromtimestamp(path.stat().st_mtime)
         status = "running" if is_active(updated) else "stale"
@@ -178,7 +183,7 @@ def discover_claude() -> list[dict[str, Any]]:
             discovered_task(
                 tool="claude",
                 task_id=f"session:claude:{session_id}",
-                title=prompt or f"{project_name(cwd)} · Claude session",
+                title=prompt or NEW_CHAT_TITLE,
                 cwd=cwd,
                 status=status,
                 message="discovered from Claude project log",
@@ -213,16 +218,25 @@ def discover_opencode() -> list[dict[str, Any]]:
     finally:
         conn.close()
 
-    # One bulk scan of running opencode processes; reused for every session below.
-    live_dirs = opencode_live_dirs()
-    tasks = []
+    eligible_rows: list[tuple[Any, Any, Any, datetime]] = []
     for session_id, title, directory, time_updated in rows:
         updated = parse_epoch(time_updated)
         if updated and updated < cutoff:
             continue
-        updated = updated or datetime.now()
+        eligible_rows.append((session_id, title, directory, updated or datetime.now()))
+
+    # One bulk scan of running opencode processes; reused for every session below.
+    live_dirs = opencode_live_dirs()
+    live_session_by_cwd: dict[str, str] = {}
+    for session_id, _, directory, _ in eligible_rows:
         cwd = str(directory or "")
-        alive = dir_has_live_opencode(cwd, live_dirs)
+        if cwd and dir_has_live_opencode(cwd, live_dirs):
+            live_session_by_cwd.setdefault(cwd.rstrip("/"), str(session_id))
+
+    tasks = []
+    for session_id, title, directory, updated in eligible_rows:
+        cwd = str(directory or "")
+        alive = live_session_by_cwd.get(cwd.rstrip("/")) == str(session_id)
         status = opencode_status(db_path, session_id, updated, alive)
         tasks.append(
             discovered_task(
@@ -472,6 +486,40 @@ def infer_codex_status(events: list[dict[str, Any]]) -> str:
 def claude_prompt_for_session(session_id: str) -> str:
     path = claude_session_log(session_id)
     return first_claude_user_prompt(path) if path else ""
+
+
+def latest_claude_project_log(cwd: str) -> Path | None:
+    """Newest top-level Claude project log for a cwd.
+
+    Claude's live status JSON can keep the pre-``/resume`` session id while the
+    project log has already moved to the resumed session. Treat the latest direct
+    project log in that cwd as the effective live session.
+    """
+    if not cwd:
+        return None
+    project_root = config.claude_projects_dir()
+    if not project_root.exists():
+        return None
+    candidates: list[Path] = []
+    project_dir = project_root / encode_claude_project_path(cwd)
+    if project_dir.exists():
+        candidates.extend(path for path in project_dir.glob("*.jsonl") if path.is_file())
+    else:
+        for path in project_root.glob("*/*.jsonl"):
+            meta = first_claude_jsonl_meta(path)
+            path_cwd = str(meta.get("cwd") or decode_claude_project_path(path.parent.name))
+            if path_cwd == cwd:
+                candidates.append(path)
+    if not candidates:
+        return None
+    return max(candidates, key=lambda path: path.stat().st_mtime)
+
+
+def claude_log_session_id(path: Path) -> str:
+    if path.parent.name != "subagents":
+        return path.stem
+    meta = first_claude_jsonl_meta(path)
+    return str(meta.get("sessionId") or path.stem)
 
 
 def claude_session_log(session_id: str) -> Path | None:
@@ -792,3 +840,9 @@ def decode_claude_project_path(name: str) -> str:
     if not name.startswith("-"):
         return name
     return "/" + name[1:].replace("-", "/")
+
+
+def encode_claude_project_path(path: str) -> str:
+    if not path.startswith("/"):
+        return path.replace("/", "-")
+    return "-" + path[1:].replace("/", "-")
