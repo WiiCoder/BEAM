@@ -211,6 +211,10 @@ class BeamApi:
         # session id -> epoch ms the current "running" response started. Lets the GUI
         # show a live timer next to a running session. Cleared when it stops running.
         self._running_since: dict[str, float] = {}
+        # Bumped on every alias change. The background refresher snapshots this before a
+        # build and only publishes if it's unchanged afterward, so a build that began
+        # before a rename can't clobber the fresh post-rename cache with stale aliases.
+        self._alias_gen = 0
 
     def snapshot(self) -> dict[str, Any]:
         self._start_refresher()
@@ -229,7 +233,12 @@ class BeamApi:
         def loop() -> None:
             while True:
                 try:
-                    self._snap_cache = self._build_snapshot()
+                    gen = self._alias_gen
+                    snap = self._build_snapshot()
+                    # Skip publishing if a rename landed mid-build: its inline patch holds
+                    # the fresh aliases and this build would only overwrite them with old.
+                    if gen == self._alias_gen:
+                        self._snap_cache = snap
                 except Exception:
                     pass
                 time.sleep(self._REFRESH_INTERVAL)
@@ -364,12 +373,33 @@ class BeamApi:
         """Set/clear a project group's display alias (keyed by its full path).
 
         An empty name (or one equal to the folder's real name) clears the alias.
-        Takes effect on the next 2.5s refresh — no restart.
+        Patches the cached snapshot in place so the change shows on the very next
+        ``snapshot()`` call without waiting for the 2.5s refresher, and bumps
+        ``_alias_gen`` so an in-flight background build can't overwrite it with
+        pre-rename data. Patching (not a full rebuild) keeps this off the ~150ms
+        discovery path and avoids a second concurrent ``_build_snapshot``.
         """
         try:
-            config.set_project_alias(str(path or ""), str(name or ""))
+            path = str(path or "")
+            config.set_project_alias(path, str(name or ""))
+            self._alias_gen += 1
+            cache = self._snap_cache
+            if isinstance(cache, dict) and isinstance(cache.get("tasks"), list):
+                new_project = config.project_alias(path) or compact_path(path)
+                # Copy rows before mutating so a concurrent snapshot() serialization
+                # never sees a half-updated dict; swap the cache reference atomically.
+                tasks = [dict(row) for row in cache["tasks"]]
+                for row in tasks:
+                    if row.get("projectPath") == path:
+                        row["project"] = new_project
+                projects: dict[str, str] = {}
+                for row in tasks:
+                    proj = row.get("project")
+                    if proj and row.get("projectPath") and proj not in projects:
+                        projects[proj] = row["projectPath"]
+                self._snap_cache = {**cache, "tasks": tasks, "projects": projects}
             label = str(name or "").strip()
-            if label and label != Path(str(path or "")).name:
+            if label and label != Path(path).name:
                 return {"ok": True, "message": f"已重命名为「{label}」"}
             return {"ok": True, "message": "已恢复文件夹名"}
         except Exception as exc:
@@ -477,7 +507,7 @@ class BeamApi:
             "message": message,
             "source": self.source_label(task),
             "terminal": terminal,
-            "agents": int(task.get("agents") or 1),
+            "agents": int(task.get("agents") or 0),
             "parentId": str(task.get("parent_id") or ""),
             "tokens": int(task.get("tokens") or 0),
             "tokensTotal": int(task.get("tokens") or 0),

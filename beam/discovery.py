@@ -143,11 +143,9 @@ def discover_claude() -> list[dict[str, Any]]:
             updated = parse_time(obj.get("updatedAt") or obj.get("statusUpdatedAt")) or datetime.fromtimestamp(path.stat().st_mtime)
             status_changed = parse_time(obj.get("statusUpdatedAt"))
             status = claude_status(raw_status, pid)
-            # How many agents are executing right now. A foreground fan-out counts its
-            # running sub-agents (the main is suspended while they work); a background
-            # fan-out also counts the main, since it keeps working alongside the
-            # background agents. Finished agents aren't counted.
-            agents = claude_running_agents(session_id) if status == "running" else 1
+            # How many sub-agents are executing right now. The main Claude agent is
+            # the owning session and is not included in this badge count.
+            agents = claude_running_agents(session_id) if status == "running" else 0
             tasks.append(
                 discovered_task(
                     tool="claude",
@@ -252,7 +250,7 @@ def discovered_task(
     updated_at: datetime,
     source: str,
     pid: int = 0,
-    agents: int = 1,
+    agents: int = 0,
     status_changed_at: datetime | None = None,
 ) -> dict[str, Any]:
     return {
@@ -522,7 +520,7 @@ def task_notification_tool_ids(obj: dict[str, Any]) -> list[str]:
 
 
 def claude_running_agents(session_id: str) -> int:
-    """How many agents are executing in this session right now (including the main).
+    """How many sub-agents are executing in this session right now.
 
     Sub-agents are `Agent`/`Task` tool_use calls, and the two kinds finish differently:
 
@@ -539,16 +537,15 @@ def claude_running_agents(session_id: str) -> int:
       instant it started, so a running background fan-out counted as zero and the UI
       hid it entirely.
 
-    Count = running background agents + (a live foreground fan-out, else the main
-    itself). So a lone foreground Task reads as 1 (main suspended on it), a plain busy
-    session reads as 1 (just the main), and "main + one background agent" reads as 2 —
-    which is what surfaces the running sub-agent in the UI badge. Only meaningful while
-    the session is busy; a live fan-out's events all sit near the tail, so scanning the
-    last slice is enough.
+    Count = running background agents + running foreground fan-out agents. The main
+    Claude agent is deliberately not counted: a plain busy session reads as 0, and
+    "main + one background agent" reads as 1. Only meaningful while the session is
+    busy; a live fan-out's events all sit near the tail, so scanning the last slice is
+    enough.
     """
     path = claude_session_log(session_id)
     if not path:
-        return 1
+        return 0
     foreground: set[str] = set()   # sync Agent/Task spawned, no result yet (main blocked)
     background: set[str] = set()   # background agents launched, not yet task-notified
     for obj in tail_jsonl_objects(path, max_lines=500):
@@ -576,7 +573,7 @@ def claude_running_agents(session_id: str) -> int:
                     # Launch ack, not a finish: the agent runs on in the background and
                     # reports later via a task-notification.
                     background.add(tool_use_id)
-    return len(background) + (len(foreground) or 1)
+    return len(background) + len(foreground)
 
 
 def first_claude_user_prompt(path: Path) -> str:
