@@ -357,6 +357,21 @@ class BeamApi:
     def open_project_terminal(self, path: str) -> dict[str, str]:
         return {"message": open_in_terminal(str(path or ""))}
 
+    def rename_project(self, path: str, name: str) -> dict[str, Any]:
+        """Set/clear a project group's display alias (keyed by its full path).
+
+        An empty name (or one equal to the folder's real name) clears the alias.
+        Takes effect on the next 2.5s refresh — no restart.
+        """
+        try:
+            config.set_project_alias(str(path or ""), str(name or ""))
+            label = str(name or "").strip()
+            if label and label != Path(str(path or "")).name:
+                return {"ok": True, "message": f"已重命名为「{label}」"}
+            return {"ok": True, "message": "已恢复文件夹名"}
+        except Exception as exc:
+            return {"ok": False, "message": f"重命名失败：{exc}"}
+
     # —— right-click: project (first-level group) — new session ——
     def new_session(self, path: str, tool: str, skip_perms: bool = False) -> dict[str, str]:
         """Start a fresh session of `tool` in the project directory `path`.
@@ -444,10 +459,13 @@ class BeamApi:
         terminal = self.terminal_label(task)
         message = str(task.get("message") or "").strip()
         row_id = str(task.get("id") or task_id)
+        # 用户给该项目目录设过别名时用别名做分组名（如 backend -> coassist-backend），
+        # 否则回退文件夹名。别名进入 project 字段后，分组/字母排序/配色/显示全部自动生效。
+        project = config.project_alias(cwd) or compact_path(cwd)
         return {
             "id": row_id,
             "src": tool,
-            "project": compact_path(cwd),
+            "project": project,
             "projectPath": cwd,
             "state": semantic_status(status),
             "status": status,
