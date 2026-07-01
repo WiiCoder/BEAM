@@ -427,6 +427,16 @@ def infer_codex_status(events: list[dict[str, Any]]) -> str:
         if top_type == "event_msg":
             if payload_type == "task_complete":
                 return "needs_input"
+            if payload_type == "task_started":
+                # The turn just opened: `task_started` is written before the turn's
+                # `user_message`/`reasoning` flush, so for the window in between the
+                # reverse scan would otherwise fall back to the PREVIOUS turn's
+                # `task_complete` and flip an actively-starting session to 等待输入
+                # (resetting its timer). `task_started` always sits after its turn's
+                # prior `task_complete` and before its own, so reading it as running
+                # leaves the genuine end-of-turn wait (task_complete/turn_aborted,
+                # both below it in file order) intact.
+                return "running"
             if payload_type == "user_message":
                 return "running"
             if payload_type in ("error", "agent_error", "turn_failed"):
