@@ -66,7 +66,10 @@ def load_config() -> dict[str, Any]:
     if _CACHE is not None and mtime == _CACHE_MTIME:
         return dict(_CACHE)
 
-    cfg = dict(DEFAULTS)
+    cfg: dict[str, Any] = dict(DEFAULTS)
+    # 项目分组别名：{完整 cwd 路径 -> 显示名}。键用真实路径，所以同名文件夹（多个 backend）
+    # 各自可独立命名、互不影响。读取时只保留「字符串键 + 非空字符串值」的条目。
+    cfg["aliases"] = {}
     if mtime != -1.0:
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
@@ -80,6 +83,13 @@ def load_config() -> dict[str, Any]:
             term = saved.get("default_terminal")
             if isinstance(term, str) and term in VALID_TERMINALS:
                 cfg["default_terminal"] = term
+            aliases = saved.get("aliases")
+            if isinstance(aliases, dict):
+                cfg["aliases"] = {
+                    k: v.strip()
+                    for k, v in aliases.items()
+                    if isinstance(k, str) and isinstance(v, str) and v.strip()
+                }
 
     _CACHE = dict(cfg)
     _CACHE_MTIME = mtime
@@ -129,3 +139,40 @@ def opencode_db_path() -> Path:
 def configured_terminal() -> str:
     """The user-selected default terminal, or "" when set to 自动."""
     return load_config()["default_terminal"]
+
+
+def project_alias(cwd: str) -> str:
+    """Display alias for a project directory, or "" when none is set.
+
+    Keyed by the session's full cwd path so the GUI can rename a group (e.g.
+    backend -> coassist-backend) without two same-named folders colliding.
+    """
+    if not cwd:
+        return ""
+    aliases = load_config().get("aliases")
+    if isinstance(aliases, dict):
+        return str(aliases.get(cwd) or "")
+    return ""
+
+
+def set_project_alias(cwd: str, alias: str) -> dict[str, Any]:
+    """Set or clear the display alias for ``cwd`` and persist it. Returns the full config.
+
+    An empty alias, or one equal to the folder's own name, removes the entry so the
+    group falls back to its real folder name.
+    """
+    cwd = str(cwd or "").strip()
+    if not cwd:
+        return load_config()
+    cfg = load_config()
+    aliases = dict(cfg.get("aliases") or {})
+    alias = str(alias or "").strip()
+    if alias and alias != Path(cwd).name:
+        aliases[cwd] = alias
+    else:
+        aliases.pop(cwd, None)
+    cfg["aliases"] = aliases
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return cfg
