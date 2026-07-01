@@ -149,7 +149,11 @@ The GUI is bundled into a standalone, signed `BEAM.app` with [py2app]. The build
 driven by `setup.py` (py2app config), `beam_app.py` (the GUI entry point), and the
 two helper scripts below. The app icon comes from `BEAM.icns`.
 
-### Quick build (native arch)
+Use `./build-universal.sh` for the default package. It produces the distributable
+`universal2` app that runs natively on Intel and Apple silicon Macs. Use
+`./build.sh` only for single-architecture local iteration.
+
+### Local quick build (native arch)
 
 Uses the project's `.venv`, so the result matches that interpreter's architecture
 (x86_64 on an Intel Mac, arm64 on Apple silicon):
