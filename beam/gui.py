@@ -581,6 +581,17 @@ def run(auto_close_ms: int | None = None, debug: bool = False) -> None:
     webview.start(focus_on_launch, (window,), debug=debug)
 
 
+def _focus_log(message: str) -> None:
+    path = os.environ.get("BEAM_FOCUS_LOG")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(f"{datetime.now().isoformat(timespec='milliseconds')} {message}\n")
+    except Exception:
+        pass
+
+
 def focus_on_launch(window: Any) -> None:
     """Work around the macOS bug where a terminal-launched window opens behind
     the terminal: its title bar is gray and its WKWebView swallows every click
@@ -612,12 +623,14 @@ def focus_on_launch(window: Any) -> None:
     AppKit calls are marshaled to the main thread.
     """
     try:
-        from AppKit import NSApplication, NSWorkspace
+        import AppKit
+        import Foundation
         from Foundation import YES
         from PyObjCTools import AppHelper
         from webview.platforms import cocoa
     except Exception:
         return
+    _focus_log(f"start pid={os.getpid()}")
 
     # Wait until the window is actually on screen (run loop processing), then a
     # touch longer so the first paint settles before we re-key it.
@@ -627,18 +640,34 @@ def focus_on_launch(window: Any) -> None:
     except Exception:
         time.sleep(0.6)
     time.sleep(0.25)
+    _focus_log("window shown event passed")
+
+    def browser_windows() -> list[tuple[Any, Any]]:
+        pairs: list[tuple[Any, Any]] = []
+        for inst in list(getattr(cocoa.BrowserView, "instances", {}).values()):
+            pairs.append((getattr(inst, "window", None), getattr(inst, "webview", None)))
+        native = getattr(window, "native", None)
+        if native is not None:
+            pairs.append((native, None))
+        return pairs
 
     def key_the_window() -> None:
-        for inst in list(getattr(cocoa.BrowserView, "instances", {}).values()):
-            ns_window = getattr(inst, "window", None)
-            ns_webview = getattr(inst, "webview", None)
+        keyed: set[int] = set()
+        for ns_window, ns_webview in browser_windows():
             if ns_window is None:
                 continue
             try:
+                win_id = int(ns_window.windowNumber())
+            except Exception:
+                win_id = id(ns_window)
+            if win_id in keyed:
+                continue
+            keyed.add(win_id)
+            try:
                 # App is now active + the run loop is live, so this non-key ->
                 # key transition genuinely fires becomeKeyWindow.
-                ns_window.makeKeyAndOrderFront_(None)
                 ns_window.orderFrontRegardless()
+                ns_window.makeKeyAndOrderFront_(None)
                 if ns_webview is not None:
                     ns_window.makeFirstResponder_(ns_webview)
             except Exception:
@@ -646,37 +675,101 @@ def focus_on_launch(window: Any) -> None:
 
     def is_frontmost() -> bool:
         try:
-            front = NSWorkspace.sharedWorkspace().frontmostApplication()
+            front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
             return bool(front) and front.processIdentifier() == os.getpid()
         except Exception:
             return False
 
-    def reengage() -> None:
-        app = NSApplication.sharedApplication()
-        # Force the app frontmost. The new polite activate() won't pull focus
-        # off the launching terminal; activateIgnoringOtherApps_ still does on
-        # some macOS versions (and is a no-op-ish on the ones where it doesn't).
-        try:
-            app.activateIgnoringOtherApps_(YES)
-        except Exception:
+    def has_key_window() -> bool:
+        for ns_window, _ in browser_windows():
             try:
-                app.activate()
+                if ns_window is not None and ns_window.isKeyWindow():
+                    return True
             except Exception:
                 pass
+        return False
+
+    def is_ready() -> bool:
+        return is_frontmost() and has_key_window()
+
+    def reengage() -> None:
+        app = AppKit.NSApplication.sharedApplication()
+        try:
+            app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)
+        except Exception:
+            pass
+        try:
+            app.unhide_(None)
+        except Exception:
+            pass
+        # NSRunningApplication is the path pywebview's Cocoa backend uses when it
+        # must force native dialogs forward. It is more reliable on recent macOS
+        # releases than NSApplication.activateIgnoringOtherApps_ alone.
+        try:
+            activated = AppKit.NSRunningApplication.currentApplication().activateWithOptions_(
+                AppKit.NSApplicationActivateIgnoringOtherApps
+                | AppKit.NSApplicationActivateAllWindows
+            )
+            _focus_log(f"activateWithOptions={activated}")
+        except Exception:
+            try:
+                app.activateIgnoringOtherApps_(YES)
+                _focus_log("activateIgnoringOtherApps fallback ok")
+            except Exception:
+                try:
+                    app.activate()
+                    _focus_log("activate fallback ok")
+                except Exception:
+                    pass
         key_the_window()
         try:
             app.activateIgnoringOtherApps_(YES)
         except Exception:
             pass
 
-    fallback_done = {"used": False}
+    fallback_attempts = {"count": 0}
+    max_fallback_attempts = 3
+
+    def run_system_events_script(script: str) -> None:
+        try:
+            apple_script = Foundation.NSAppleScript.alloc().initWithSource_(script)
+            _, error = apple_script.executeAndReturnError_(None)
+            if error:
+                _focus_log(f"NSAppleScript error={error}")
+            else:
+                _focus_log("NSAppleScript ok")
+                return
+        except Exception as exc:
+            _focus_log(f"NSAppleScript exception={exc!r}")
+        try:
+            kwargs: dict[str, Any] = {"timeout": 20}
+            if os.environ.get("BEAM_FOCUS_LOG"):
+                kwargs.update({"text": True, "capture_output": True})
+            else:
+                kwargs.update({"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL})
+            result = subprocess.run(["osascript", "-e", script], **kwargs)
+            _focus_log(
+                "osascript rc="
+                f"{getattr(result, 'returncode', 'unknown')} "
+                f"stdout={getattr(result, 'stdout', '')!r} "
+                f"stderr={getattr(result, 'stderr', '')!r}"
+            )
+        except Exception as exc:
+            _focus_log(f"osascript exception={exc!r}")
 
     def ensure_frontmost() -> None:
-        # If the in-process activation already won, leave System Events alone so
-        # we never trigger the automation-permission prompt unnecessarily.
-        if is_frontmost() or fallback_done["used"]:
+        # If the in-process activation already won and the native window is key,
+        # leave System Events alone so we never trigger the automation-permission
+        # prompt unnecessarily.
+        ready = is_ready()
+        _focus_log(
+            f"ensure_frontmost ready={ready} "
+            f"frontmost={is_frontmost()} key={has_key_window()} "
+            f"attempts={fallback_attempts['count']}"
+        )
+        if ready or fallback_attempts["count"] >= max_fallback_attempts:
             return
-        fallback_done["used"] = True
+        fallback_attempts["count"] += 1
 
         def worker() -> None:
             # System Events can set any process frontmost by pid, bypassing the
@@ -685,27 +778,24 @@ def focus_on_launch(window: Any) -> None:
                 'tell application "System Events" to set frontmost of '
                 f"(first process whose unix id is {os.getpid()}) to true"
             )
-            try:
-                subprocess.run(
-                    ["osascript", "-e", script],
-                    timeout=20,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-            except Exception:
-                pass
+            run_system_events_script(script)
             # Re-key once we're frontmost so the WKWebView installs mouse handling.
-            AppHelper.callAfter(key_the_window)
+            AppHelper.callAfter(reengage)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    # First pass plus a couple of retries to cover the launch-time focus race.
-    AppHelper.callAfter(reengage)
-    AppHelper.callLater(0.15, reengage)
-    AppHelper.callLater(0.4, reengage)
+    # Repeated passes cover the launch-time focus race: WebKit may finish loading,
+    # LaunchServices may activate the bundle, and TCC may show an Automation prompt
+    # in different orders across macOS releases.
+    for delay in (0.0, 0.15, 0.4, 0.9, 1.6, 2.8):
+        if delay == 0.0:
+            AppHelper.callAfter(reengage)
+        else:
+            AppHelper.callLater(delay, reengage)
     # After the in-process attempts settle, escalate to System Events if we're
-    # still stuck behind the terminal.
-    AppHelper.callLater(0.7, ensure_frontmost)
+    # still stuck behind the launching app or the window never became key.
+    for delay in (0.8, 1.8, 3.0):
+        AppHelper.callLater(delay, ensure_frontmost)
 
 
 def close_later(window: Any, auto_close_ms: int) -> None:

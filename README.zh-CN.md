@@ -147,7 +147,9 @@ python3 -m venv .venv
 
 GUI 通过 [py2app] 打包成独立、已签名的 `BEAM.app`。构建由 `setup.py`（py2app 配置）、`beam_app.py`（GUI 入口）和下面两个辅助脚本驱动。应用图标来自 `BEAM.icns`。
 
-### 快速构建（原生架构）
+默认打包使用 `./build-universal.sh`。它会生成可分发的 `universal2` app，在 Intel 和 Apple 芯片 Mac 上都原生运行。`./build.sh` 只用于本机单架构快速迭代。
+
+### 本机快速构建（原生架构）
 
 使用项目的 `.venv`，结果架构与该解释器一致（Intel Mac 上为 x86_64，Apple 芯片上为 arm64）：
 
