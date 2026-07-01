@@ -255,7 +255,10 @@ class BeamApi:
             # Real sessions get their aggregated usage; rows without a usage match keep
             # whatever ui_task carried over (lets demo/state tasks declare their own).
             if u:
-                row["tokens"] = u["tokens"]
+                # Card shows the current context-window size (matches Claude Code's
+                # meter); the cumulative throughput stays available for the hover.
+                row["tokens"] = u["context"]
+                row["tokensTotal"] = u["tokens"]
                 row["cost"] = u["cost"]
         counts = {"idle": 0, "busy": 0, "done": 0, "fail": 0}
         projects: dict[str, str] = {}
@@ -477,6 +480,7 @@ class BeamApi:
             "agents": int(task.get("agents") or 1),
             "parentId": str(task.get("parent_id") or ""),
             "tokens": int(task.get("tokens") or 0),
+            "tokensTotal": int(task.get("tokens") or 0),
             "cost": float(task.get("cost") or 0.0),
             "updatedAt": str(task.get("updated_at") or ""),
             "updatedTs": timestamp_value(task.get("updated_at")),
