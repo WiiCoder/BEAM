@@ -1230,9 +1230,11 @@
     const subsHtml = (opts.childCount > 0)
       ? `<span class="subs" title="展开 / 收起子会话">${SUBFORK}${opts.childCount} 子会话${SUBCHEV}</span>`
       : "";
-    // 该会话消耗的 token（按 session 聚合）：K/M 换算后放到右列（原终端名位置），hover 看精确值与成本
+    // 该会话当前上下文窗口大小（最近一轮的 token 足迹，对齐 Claude Code 的实时计）：K/M
+    // 换算后放到右列（原终端名位置），hover 看精确值、累计吞吐与成本
+    const tokensTotal = item.tokensTotal || item.tokens;
     const tokensHtml = (item.tokens > 0)
-      ? `<div class="tokens" title="${commaNum(item.tokens)} tokens · 成本 ${money(item.cost || 0, 2)}"><b>${formatNum(item.tokens)}</b> <span class="tu">tokens</span></div>`
+      ? `<div class="tokens" title="当前上下文 ${commaNum(item.tokens)} tokens · 累计吞吐 ${commaNum(tokensTotal)} · 成本 ${money(item.cost || 0, 2)}"><b>${formatNum(item.tokens)}</b> <span class="tu">tokens</span></div>`
       : "";
     // 右列按分组维度只展示其一：按 CLI 分组显示项目名，否则显示品牌（logo + 名称）
     let identInner;
