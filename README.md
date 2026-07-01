@@ -20,11 +20,11 @@ By default the GUI also scans local session stores:
 
 Discovered sessions are read-only estimates. Status is inferred from recent session events: a completed turn is shown as `needs_input` while active tool calls or a fresh user prompt are shown as `running`. Claude's live session JSON includes `pid/status`, so Claude status is more accurate when that file exists.
 
-Codex sessions carry no pid, so liveness is read from the rollout file itself (a live codex process keeps its `.jsonl` open). The status is resolved in priority order:
+Codex sessions carry no pid, so liveness is read from rollout file handles. A live codex process keeps its current `.jsonl` open and may also keep older resumed-from rollouts open for context; when one pid holds multiple rollouts, BEAM treats only that pid's most recently modified rollout as live. The status is resolved in priority order:
 
 1. An error event → `failed`.
 2. A non-interactive session (`source == "mcp"`, e.g. Claude Code's background code review — no human attached) that finished its turn → `done`, even while the codex app-server keeps the file open.
-3. No process holds the rollout file open (the window was closed) → `stale`.
+3. No process holds the rollout file open, or only an older rollout is open for context → `stale`.
 4. Otherwise the inferred event status → `running` / `needs_input`.
 
 Resolving liveness from the open file handle also yields the real pid, so an active codex session's terminal app (Ghostty / iTerm2 / Terminal) is identified precisely instead of guessed by cwd.

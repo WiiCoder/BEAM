@@ -60,20 +60,21 @@ _HOLDER_TTL = 5.0
 
 
 def session_holder_pids(paths: list[Path]) -> dict[str, int]:
-    """Map each session file to the pid of a process holding it open.
+    """Map each live session file to the pid of the process holding it open.
 
-    A live codex process keeps its rollout `.jsonl` open for the whole session, so
-    an open handle is a precise liveness signal — far more reliable than guessing the
-    process by matching cwd. Closed windows release the handle and won't appear.
+    Codex can keep older rollout files open after a resume so it can read context from
+    them. When one pid holds multiple rollouts, only the most recently modified file is
+    the live session for that pid; older handles are historical context.
     """
     if not paths:
         return {}
     holders = _codex_holder_map()
-    return {str(path): holders[str(path)] for path in paths if str(path) in holders}
+    candidates = {str(path): holders[str(path)] for path in paths if str(path) in holders}
+    return _latest_rollout_per_pid(candidates)
 
 
 def _codex_holder_map() -> dict[str, int]:
-    """{rollout path: pid} for every codex-held session log, cached for _HOLDER_TTL.
+    """{jsonl path: pid} for every codex-held session-ish log.
 
     Scoping lsof to codex processes (`-c codex`) instead of probing the files by path
     avoids a full-system open-file scan — ~100ms vs ~300ms — and the TTL means most
@@ -104,6 +105,20 @@ def _codex_holder_map() -> dict[str, int]:
     _HOLDER_CACHE["at"] = now
     _HOLDER_CACHE["map"] = holders
     return holders
+
+
+def _latest_rollout_per_pid(open_files: dict[str, int]) -> dict[str, int]:
+    """Keep only the freshest open rollout per codex pid."""
+    newest: dict[int, tuple[float, str]] = {}
+    for path, pid in open_files.items():
+        try:
+            mtime = Path(path).stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        current = newest.get(pid)
+        if current is None or (mtime, path) > current:
+            newest[pid] = (mtime, path)
+    return {path: pid for pid, (_, path) in newest.items()}
 
 
 # opencode keeps every session in one shared SQLite db, so there is no per-session
