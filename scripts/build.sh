@@ -7,16 +7,17 @@
 # stored inside the bundle, so it survives moving the app into /Applications.
 #
 # Usage:
-#   ./build.sh                              # full build -> dist/BEAM.app (signed)
-#   ./build.sh -A                           # alias/dev build (fast, this machine only)
-#   BEAM_ARCH=universal2 ./build.sh         # Intel + Apple-silicon universal build
-#   BEAM_PYTHON=/path/python ./build.sh     # build with a specific interpreter
+#   ./scripts/build.sh                          # Intel-only build -> dist/BEAM.app
+#   ./scripts/build.sh -A                       # alias/dev build (fast, this machine only)
+#   BEAM_PYTHON=/path/python ./scripts/build.sh # build with a specific interpreter
 #
 # A universal2 build only works when $PYTHON itself is universal2 (e.g. the
-# python.org installer) with universal2 dependency wheels — see build-universal.sh.
+# python.org installer) with universal2 dependency wheels — see scripts/build-universal.sh.
 set -euo pipefail
 
-cd "$(dirname "$0")"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$ROOT_DIR"
 PYTHON="${BEAM_PYTHON:-.venv/bin/python}"
 ARCH_FLAG=()
 [ -n "${BEAM_ARCH:-}" ] && ARCH_FLAG=(--arch "${BEAM_ARCH}")
@@ -25,7 +26,7 @@ echo "==> 清理旧产物"
 rm -rf build dist
 
 echo "==> py2app 打包 ${BEAM_ARCH:+(arch=$BEAM_ARCH)}"
-"$PYTHON" setup.py py2app "${ARCH_FLAG[@]}" "$@"
+"$PYTHON" packaging/setup.py py2app "${ARCH_FLAG[@]}" "$@"
 
 echo "==> ad-hoc 签名"
 codesign --force --deep --sign - dist/BEAM.app

@@ -6,12 +6,16 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from beam import terminal
 from beam.discovery import discover_codex
+
+
+CODEX_FIXTURE_NOW = datetime.fromtimestamp(1_782_897_300_000 / 1000)
 
 
 def write_jsonl(path: Path, rows: list[dict]) -> None:
@@ -43,6 +47,64 @@ def codex_rows(session_id: str, cwd: str, prompt: str, tail_event: str) -> list[
             "payload": {"type": tail_event},
         },
     ]
+
+
+def codex_background_rows(session_id: str, cwd: str, prompt: str, exited: bool = False) -> list[dict]:
+    rows = codex_rows(session_id, cwd, prompt, "task_started")
+    rows.extend(
+        [
+            {
+                "timestamp": "2026-07-01T08:02:00Z",
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "exec_command",
+                    "arguments": json.dumps(
+                        {
+                            "cmd": "./scripts/build-release.sh > /tmp/beam-build-release.log 2>&1",
+                            "workdir": cwd,
+                            "yield_time_ms": 30000,
+                        }
+                    ),
+                    "call_id": "call-build",
+                },
+            },
+            {
+                "timestamp": "2026-07-01T08:02:30Z",
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call_output",
+                    "call_id": "call-build",
+                    "output": "Chunk ID: abc\nWall time: 30.001 seconds\nProcess running with session ID 42\nOutput:\n",
+                },
+            },
+        ]
+    )
+    if exited:
+        rows.extend(
+            [
+                {
+                    "timestamp": "2026-07-01T08:03:00Z",
+                    "type": "response_item",
+                    "payload": {
+                        "type": "function_call",
+                        "name": "write_stdin",
+                        "arguments": json.dumps({"session_id": 42, "chars": ""}),
+                        "call_id": "call-poll",
+                    },
+                },
+                {
+                    "timestamp": "2026-07-01T08:03:05Z",
+                    "type": "response_item",
+                    "payload": {
+                        "type": "function_call_output",
+                        "call_id": "call-poll",
+                        "output": "Chunk ID: def\nWall time: 4.2 seconds\nProcess exited with code 0\nOutput:\n",
+                    },
+                },
+            ]
+        )
+    return rows
 
 
 def write_codex_state(home: Path, rows: list[dict]) -> Path:
@@ -172,7 +234,7 @@ class CodexDiscoveryTests(unittest.TestCase):
 
             with patch("beam.config.codex_sessions_dir", return_value=root):
                 with patch("beam.terminal.subprocess.run", return_value=SimpleNamespace(stdout=lsof)):
-                    tasks = {task["id"]: task for task in discover_codex()}
+                    tasks = {task["id"]: task for task in discover_codex(now=CODEX_FIXTURE_NOW)}
 
         self.assertEqual(tasks["session:codex:new"]["pid"], 123)
         self.assertEqual(tasks["session:codex:new"]["status"], "running")
@@ -180,6 +242,48 @@ class CodexDiscoveryTests(unittest.TestCase):
         self.assertEqual(tasks["session:codex:old"]["pid"], 0)
         self.assertEqual(tasks["session:codex:old"]["status"], "stale")
         self.assertEqual(tasks["session:codex:old"]["title"], "release BEAM.app")
+
+    def test_running_background_terminal_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "sessions"
+            day = root / "2026" / "07" / "01"
+            day.mkdir(parents=True)
+            cwd = str(Path(tmp) / "beam")
+            rollout = day / "rollout-build.jsonl"
+            write_jsonl(rollout, codex_background_rows("build", cwd, "package release"))
+
+            with (
+                patch("beam.config.codex_sessions_dir", return_value=root),
+                patch("beam.discovery_codex.session_holder_pids", return_value={str(rollout): 123}),
+                patch("beam.discovery_codex.codex_live_pids_by_cwd", return_value={}),
+            ):
+                tasks = {task["id"]: task for task in discover_codex(now=CODEX_FIXTURE_NOW)}
+
+        terminal_info = tasks["session:codex:build"]["background_terminal"]
+        self.assertEqual(terminal_info["session_id"], 42)
+        self.assertEqual(terminal_info["count"], 1)
+        self.assertEqual(
+            terminal_info["cmd"],
+            "./scripts/build-release.sh > /tmp/beam-build-release.log 2>&1",
+        )
+
+    def test_exited_background_terminal_is_not_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "sessions"
+            day = root / "2026" / "07" / "01"
+            day.mkdir(parents=True)
+            cwd = str(Path(tmp) / "beam")
+            rollout = day / "rollout-build.jsonl"
+            write_jsonl(rollout, codex_background_rows("build", cwd, "package release", exited=True))
+
+            with (
+                patch("beam.config.codex_sessions_dir", return_value=root),
+                patch("beam.discovery_codex.session_holder_pids", return_value={str(rollout): 123}),
+                patch("beam.discovery_codex.codex_live_pids_by_cwd", return_value={}),
+            ):
+                tasks = {task["id"]: task for task in discover_codex(now=CODEX_FIXTURE_NOW)}
+
+        self.assertNotIn("background_terminal", tasks["session:codex:build"])
 
     def test_new_thread_without_prompt_is_titled_new_chat(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -203,10 +307,10 @@ class CodexDiscoveryTests(unittest.TestCase):
 
             with (
                 patch("beam.config.codex_sessions_dir", return_value=sessions),
-                patch("beam.discovery.session_holder_pids", return_value={}),
-                patch("beam.discovery.codex_live_pids_by_cwd", return_value={cwd: 123}),
+                patch("beam.discovery_codex.session_holder_pids", return_value={}),
+                patch("beam.discovery_codex.codex_live_pids_by_cwd", return_value={cwd: 123}),
             ):
-                tasks = {task["id"]: task for task in discover_codex()}
+                tasks = {task["id"]: task for task in discover_codex(now=CODEX_FIXTURE_NOW)}
 
         self.assertEqual(tasks["session:codex:new"]["title"], "New Chat")
         self.assertEqual(tasks["session:codex:new"]["pid"], 123)
@@ -246,10 +350,10 @@ class CodexDiscoveryTests(unittest.TestCase):
 
             with (
                 patch("beam.config.codex_sessions_dir", return_value=sessions),
-                patch("beam.discovery.session_holder_pids", return_value={str(old): 123}),
-                patch("beam.discovery.codex_live_pids_by_cwd", return_value={cwd: 123}),
+                patch("beam.discovery_codex.session_holder_pids", return_value={str(old): 123}),
+                patch("beam.discovery_codex.codex_live_pids_by_cwd", return_value={cwd: 123}),
             ):
-                tasks = {task["id"]: task for task in discover_codex()}
+                tasks = {task["id"]: task for task in discover_codex(now=CODEX_FIXTURE_NOW)}
 
         self.assertEqual(tasks["session:codex:new"]["title"], "New Chat")
         self.assertEqual(tasks["session:codex:new"]["pid"], 123)
@@ -315,10 +419,10 @@ class CodexDiscoveryTests(unittest.TestCase):
 
             with (
                 patch("beam.config.codex_sessions_dir", return_value=sessions),
-                patch("beam.discovery.session_holder_pids", return_value={str(newer): 123}),
-                patch("beam.discovery.codex_live_pids_by_cwd", return_value={cwd: 123}),
+                patch("beam.discovery_codex.session_holder_pids", return_value={str(newer): 123}),
+                patch("beam.discovery_codex.codex_live_pids_by_cwd", return_value={cwd: 123}),
             ):
-                tasks = {task["id"]: task for task in discover_codex()}
+                tasks = {task["id"]: task for task in discover_codex(now=CODEX_FIXTURE_NOW)}
 
         resumed_task = tasks[f"session:codex:{resumed_id}"]
         newer_task = tasks[f"session:codex:{newer_id}"]

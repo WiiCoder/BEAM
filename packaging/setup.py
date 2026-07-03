@@ -3,24 +3,31 @@
 Usage (inside the project virtualenv that holds pywebview):
 
     .venv/bin/python -m pip install py2app
-    .venv/bin/python setup.py py2app           # full build -> dist/beam.app
+    .venv/bin/python packaging/setup.py py2app # full build -> dist/BEAM.app
 
 For quick iteration use alias mode, which symlinks the source instead of copying
 (builds in seconds, but only runs on this machine and isn't distributable):
 
-    .venv/bin/python setup.py py2app -A
+    .venv/bin/python packaging/setup.py py2app -A
 
 Then launch the result:
 
-    open dist/beam.app
+    open dist/BEAM.app
 """
+
+from pathlib import Path
+import sys
 
 from setuptools import setup
 
-APP = ["beam_app.py"]
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+APP = [str(ROOT / "packaging" / "beam_app.py")]
 
 # Bundled into Contents/Resources; gui.html_path() reads it via $RESOURCEPATH.
-RESOURCES = ["beam.html"]
+RESOURCES = [str(ROOT / "beam" / "resources" / "beam.html")]
 
 OPTIONS = {
     # Carbon argv emulation breaks pywebview's run loop — keep it off and read
@@ -58,7 +65,7 @@ OPTIONS = {
         # window forward; macOS shows this string on the one-time automation prompt.
         "NSAppleEventsUsageDescription": "beam brings its panel to the front when launched.",
     },
-    "iconfile": "BEAM.icns",
+    "iconfile": str(ROOT / "assets" / "BEAM.icns"),
 }
 
 setup(

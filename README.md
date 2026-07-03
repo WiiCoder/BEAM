@@ -29,6 +29,8 @@ Codex sessions carry no pid, so liveness is read from rollout file handles. A li
 
 Resolving liveness from the open file handle also yields the real pid, so an active codex session's terminal app (Ghostty / iTerm2 / Terminal) is identified precisely instead of guessed by cwd.
 
+When a running Codex turn leaves an `exec_command` in the background, the card shows it as an indented background-terminal child item until Codex records that terminal session exiting.
+
 When a running Claude session fans out into sub-agents (parallel `Agent`/`Task` tool calls), the card shows an `N 个 agent` badge counting only the sub-agents executing right now (a spawned `Agent`/`Task` whose result hasn't returned yet). The suspended main agent and already-finished agents are not counted, so the badge reflects current concurrency and disappears as the fan-out winds down.
 
 When Claude Code launches another CLI through a tool — e.g. running codex via its MCP server for a background review — that codex rollout is held open by a process descended from the Claude process. The panel walks each session's holder pid up the process tree, and when an ancestor matches a live Claude session's pid it nests the codex session beneath that Claude card (indented, with an `N 子会话` badge on the parent) instead of listing it as a free-standing card. Interactive codex sessions launched straight from a terminal have no Claude ancestor, so they stay top-level. Linking needs a live holder pid, so a child only nests while its rollout is still held open; closed sessions fall back to top-level. Like any finished session, a `done` sub-session is hidden until 显示已结束 is toggled on.
@@ -146,22 +148,36 @@ python3 -m venv .venv
 ## Packaging (macOS .app)
 
 The GUI is bundled into a standalone, signed `BEAM.app` with [py2app]. The build is
-driven by `setup.py` (py2app config), `beam_app.py` (the GUI entry point), and the
-two helper scripts below. The app icon comes from `BEAM.icns`.
+driven by `packaging/setup.py` (py2app config), `packaging/beam_app.py` (the GUI
+entry point), and the helper scripts under `scripts/`. The app icon comes from
+`assets/BEAM.icns`.
 
-Use `./build-universal.sh` for the default package. It produces the distributable
-`universal2` app that runs natively on Intel and Apple silicon Macs. Use
-`./build.sh` only for single-architecture local iteration.
+Use `./scripts/build-release.sh` when preparing a release. It builds both
+distributable packages and gives them distinct names:
 
-### Local quick build (native arch)
+- `dist/BEAM-macos-intel-v0.1.1.zip`: built through `scripts/build.sh`, x86_64
+  only, for Intel Macs.
+- `dist/BEAM-macos-universal-v0.1.1.zip`: built through
+  `scripts/build-universal.sh`, universal2, for both Intel and Apple silicon Macs.
 
-Uses the project's `.venv`, so the result matches that interpreter's architecture
-(x86_64 on an Intel Mac, arm64 on Apple silicon):
+### Release build (both packages)
+
+The release script runs the Intel-only build first, archives it, then runs the
+universal2 build and archives it. The app inside each archive remains `BEAM.app`;
+the zip filename and parent folder distinguish the target architecture.
+
+```bash
+./scripts/build-release.sh                   # -> dist/BEAM-macos-*.zip
+```
+
+### Intel-only build
+
+Uses the project's x86_64 `.venv`, so the result only runs on Intel Macs:
 
 ```bash
 .venv/bin/python -m pip install py2app     # one-time
-./build.sh                                  # -> dist/BEAM.app (signed)
-./build.sh -A                               # alias/dev build: fast, this machine only
+./scripts/build.sh                          # -> dist/BEAM.app (signed)
+./scripts/build.sh -A                       # alias/dev build: fast, this machine only
 ```
 
 ### Universal build (Intel + Apple silicon native)
@@ -177,36 +193,42 @@ universal2 installer" `.pkg`):
 sudo installer -pkg /path/to/python-3.13.x-macos11.pkg -target /
 ```
 
-Then build — `build-universal.sh` creates `.venv-u2`, installs universal2 wheels,
-and runs py2app with `--arch universal2`:
+Then build — `scripts/build-universal.sh` creates `.venv-u2`, installs universal2
+wheels, and runs py2app with `--arch universal2`:
 
 ```bash
-./build-universal.sh                        # -> dist/BEAM.app (x86_64 + arm64)
+./scripts/build-universal.sh                # -> dist/BEAM.app (x86_64 + arm64)
 ```
 
 ### What the build does
 
-`build.sh` cleans `build/ dist/`, runs py2app, then **ad-hoc code-signs** the
-bundle (`codesign --sign -`). The signing is required: an unsigned bundle launched
-via Finder/Spotlight fails with 「应用程序"聚焦"没有权限打开"(null)"」. The signature
-is stored inside the bundle, so it survives moving the app. Each run prints the
-result's architecture (`lipo -archs`).
+`scripts/build.sh` cleans `build/ dist/`, runs py2app, then **ad-hoc code-signs**
+the bundle (`codesign --sign -`). The signing is required: an unsigned bundle
+launched via Finder/Spotlight fails with 「应用程序"聚焦"没有权限打开"(null)"」. The
+signature is stored inside the bundle, so it survives moving the app. Each run
+prints the result's architecture (`lipo -archs`).
+
+`scripts/build-release.sh` preserves both builds by creating architecture-specific
+zip files before the next build cleans `dist/`.
 
 Build knobs:
 
 ```bash
-BEAM_ARCH=universal2 ./build.sh             # pass --arch to py2app
-BEAM_PYTHON=/path/to/python ./build.sh      # build with a specific interpreter
+BEAM_RELEASE_VERSION=0.1.1 ./scripts/build-release.sh
+BEAM_PYTHON=/path/to/python ./scripts/build.sh
 ```
 
 ### Install
 
 ```bash
-cp -R dist/BEAM.app /Applications/
+unzip dist/BEAM-macos-universal-v0.1.1.zip
+cp -R BEAM-macos-universal-v0.1.1/BEAM.app /Applications/
 ```
 
+For the Intel-only package, unzip `dist/BEAM-macos-intel-v0.1.1.zip` instead.
+
 First launch asks once for "control System Events" permission — the panel uses it
-to bring its window to the front (see `focus_on_launch` in `beam/gui.py`). Click
+to bring its window to the front (see `focus_on_launch` in `beam/gui_focus.py`). Click
 allow. Distributing to other Macs beyond your own requires an Apple Developer
 signature + notarization (ad-hoc signing only clears Gatekeeper on the build
 machine).
@@ -224,7 +246,7 @@ Built:
 - Claude/Codex/OpenCode wrapper scripts
 - pywebview GUI with status summary, filters, folding, and tool/project grouping
 - Stale detection for dead local running processes
-- Packaging into a signed, universal2 macOS `.app` (py2app)
+- Packaging into signed Intel-only and universal2 macOS release zips (py2app)
 
 Not built yet:
 

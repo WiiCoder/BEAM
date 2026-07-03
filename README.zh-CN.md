@@ -29,6 +29,8 @@ Codex 会话不带 pid，所以存活状态从 rollout 文件句柄读取。活�
 
 从打开的文件句柄解析存活状态还能得到真实 pid，所以活跃 codex 会话的终端 app（Ghostty / iTerm2 / Terminal）能被精确识别，而非靠 cwd 猜测。
 
+当运行中的 Codex 回合把 `exec_command` 留在后台继续执行时，卡片会把它显示成缩进的后台终端子 item；等 Codex 记录该终端 session 退出后，子 item 会消失。
+
 当运行中的 Claude 会话扇出子 agent（并行 `Agent`/`Task` 工具调用）时，卡片显示 `N 个 agent` 徽标，只统计当前正在执行的子 agent（已派生但结果尚未返回的 `Agent`/`Task`）。挂起的主 agent 和已完成的 agent 不计入，所以徽标反映当前并发数，随扇出收尾而消失。
 
 当 Claude Code 通过工具启动另一个 CLI —— 例如通过 MCP server 运行 codex 做后台审查 —— 该 codex rollout 由 Claude 进程的后代进程持有打开。面板沿每个会话的持有者 pid 向上走进程树，当某个祖先匹配到活跃 Claude 会话的 pid 时，就把该 codex 会话嵌套在那张 Claude 卡片下（缩进，父卡片带 `N 子会话` 徽标），而不是作为独立卡片列出。直接从终端启动的交互式 codex 会话没有 Claude 祖先，所以保持顶层。链接需要活跃的持有者 pid，所以子项只在其 rollout 仍被持有时嵌套；已关闭的会话回退到顶层。和任何已结束会话一样，`done` 的子会话在切换「显示已结束」前隐藏。
@@ -145,18 +147,29 @@ python3 -m venv .venv
 
 ## 打包（macOS .app）
 
-GUI 通过 [py2app] 打包成独立、已签名的 `BEAM.app`。构建由 `setup.py`（py2app 配置）、`beam_app.py`（GUI 入口）和下面两个辅助脚本驱动。应用图标来自 `BEAM.icns`。
+GUI 通过 [py2app] 打包成独立、已签名的 `BEAM.app`。构建由 `packaging/setup.py`（py2app 配置）、`packaging/beam_app.py`（GUI 入口）和 `scripts/` 下的辅助脚本驱动。应用图标来自 `assets/BEAM.icns`。
 
-默认打包使用 `./build-universal.sh`。它会生成可分发的 `universal2` app，在 Intel 和 Apple 芯片 Mac 上都原生运行。`./build.sh` 只用于本机单架构快速迭代。
+发布打包使用 `./scripts/build-release.sh`。它会一次生成两个可分发包，并用文件名区分架构：
 
-### 本机快速构建（原生架构）
+- `dist/BEAM-macos-intel-v0.1.1.zip`：通过 `scripts/build.sh` 构建，仅 x86_64，仅适用于 Intel Mac。
+- `dist/BEAM-macos-universal-v0.1.1.zip`：通过 `scripts/build-universal.sh` 构建，universal2，同时适用于 Intel 和 Apple 芯片 Mac。
 
-使用项目的 `.venv`，结果架构与该解释器一致（Intel Mac 上为 x86_64，Apple 芯片上为 arm64）：
+### 发布构建（同时生成两个包）
+
+发布脚本会先构建 Intel-only 包并归档，再构建 universal2 包并归档。每个压缩包内部的应用仍叫 `BEAM.app`；压缩包文件名和父目录负责区分目标架构。
+
+```bash
+./scripts/build-release.sh                   # -> dist/BEAM-macos-*.zip
+```
+
+### Intel-only 构建
+
+使用项目的 x86_64 `.venv`，结果只适用于 Intel Mac：
 
 ```bash
 .venv/bin/python -m pip install py2app     # 一次性
-./build.sh                                  # -> dist/BEAM.app（已签名）
-./build.sh -A                               # alias/dev 构建：快，仅本机可用
+./scripts/build.sh                          # -> dist/BEAM.app（已签名）
+./scripts/build.sh -A                       # alias/dev 构建：快，仅本机可用
 ```
 
 ### 通用包构建（Intel + Apple 芯片原生）
@@ -169,30 +182,35 @@ GUI 通过 [py2app] 打包成独立、已签名的 `BEAM.app`。构建由 `setup
 sudo installer -pkg /path/to/python-3.13.x-macos11.pkg -target /
 ```
 
-然后构建 —— `build-universal.sh` 会创建 `.venv-u2`、安装 universal2 wheels，并以 `--arch universal2` 运行 py2app：
+然后构建 —— `scripts/build-universal.sh` 会创建 `.venv-u2`、安装 universal2 wheels，并以 `--arch universal2` 运行 py2app：
 
 ```bash
-./build-universal.sh                        # -> dist/BEAM.app（x86_64 + arm64）
+./scripts/build-universal.sh                # -> dist/BEAM.app（x86_64 + arm64）
 ```
 
 ### 构建做了什么
 
-`build.sh` 清理 `build/ dist/`，运行 py2app，然后对 bundle 做 **ad-hoc 代码签名**（`codesign --sign -`）。签名是必需的：未签名的 bundle 通过 Finder/Spotlight 启动会报「应用程序"聚焦"没有权限打开"(null)"」。签名存储在 bundle 内部，所以移动 app 后依然有效。每次运行都会打印结果架构（`lipo -archs`）。
+`scripts/build.sh` 清理 `build/ dist/`，运行 py2app，然后对 bundle 做 **ad-hoc 代码签名**（`codesign --sign -`）。签名是必需的：未签名的 bundle 通过 Finder/Spotlight 启动会报「应用程序"聚焦"没有权限打开"(null)"」。签名存储在 bundle 内部，所以移动 app 后依然有效。每次运行都会打印结果架构（`lipo -archs`）。
+
+`scripts/build-release.sh` 会在下一次构建清理 `dist/` 前，把当前构建归档成带架构名的 zip，因此两个包不会互相覆盖。
 
 构建开关：
 
 ```bash
-BEAM_ARCH=universal2 ./build.sh             # 给 py2app 传 --arch
-BEAM_PYTHON=/path/to/python ./build.sh      # 用指定解释器构建
+BEAM_RELEASE_VERSION=0.1.1 ./scripts/build-release.sh
+BEAM_PYTHON=/path/to/python ./scripts/build.sh
 ```
 
 ### 安装
 
 ```bash
-cp -R dist/BEAM.app /Applications/
+unzip dist/BEAM-macos-universal-v0.1.1.zip
+cp -R BEAM-macos-universal-v0.1.1/BEAM.app /Applications/
 ```
 
-首次启动会请求一次「控制 System Events」权限 —— 面板用它把窗口置前（见 `beam/gui.py` 的 `focus_on_launch`）。点允许。要分发到你自己以外的 Mac，需要 Apple Developer 签名 + 公证（ad-hoc 签名只在构建机上通过 Gatekeeper）。
+如果安装 Intel-only 包，则改为解压 `dist/BEAM-macos-intel-v0.1.1.zip`。
+
+首次启动会请求一次「控制 System Events」权限 —— 面板用它把窗口置前（见 `beam/gui_focus.py` 的 `focus_on_launch`）。点允许。要分发到你自己以外的 Mac，需要 Apple Developer 签名 + 公证（ad-hoc 签名只在构建机上通过 Gatekeeper）。
 
 [py2app]: https://py2app.readthedocs.io/
 [python.org]: https://www.python.org/downloads/macos/
@@ -207,7 +225,7 @@ cp -R dist/BEAM.app /Applications/
 - Claude/Codex/OpenCode 包装脚本
 - 带状态汇总、筛选、折叠、工具/项目分组的 pywebview GUI
 - 对死掉的本地运行进程做过期检测
-- 打包成已签名的 universal2 macOS `.app`（py2app）
+- 打包成已签名的 Intel-only 与 universal2 macOS 发布 zip（py2app）
 
 尚未构建：
 

@@ -4,10 +4,14 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
 from beam.discovery import discover_opencode
+
+
+OPENCODE_FIXTURE_NOW = datetime.fromtimestamp(1_782_874_200)
 
 
 def create_opencode_db(path: Path) -> None:
@@ -84,9 +88,9 @@ class OpenCodeDiscoveryTests(unittest.TestCase):
 
             with (
                 patch("beam.config.opencode_db_path", return_value=db_path),
-                patch("beam.discovery.opencode_live_dirs", return_value={cwd}),
+                patch("beam.discovery_opencode.opencode_live_dirs", return_value={cwd}),
             ):
-                tasks = {task["id"]: task for task in discover_opencode()}
+                tasks = {task["id"]: task for task in discover_opencode(now=OPENCODE_FIXTURE_NOW)}
 
         self.assertEqual(tasks["session:opencode:resumed-session"]["title"], "title after resume")
         self.assertEqual(tasks["session:opencode:resumed-session"]["status"], "needs_input")

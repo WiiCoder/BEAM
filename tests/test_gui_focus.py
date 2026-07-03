@@ -171,7 +171,7 @@ class FocusOnLaunchTests(unittest.TestCase):
 
         with (
             patch.dict(sys.modules, modules),
-            patch("beam.gui.time.sleep", lambda _: None),
+            patch("beam.gui_focus.time.sleep", lambda _: None),
         ):
             gui.focus_on_launch(FakePywebviewWindow(native))
 
@@ -213,9 +213,9 @@ class FocusOnLaunchTests(unittest.TestCase):
 
         with (
             patch.dict(sys.modules, modules),
-            patch("beam.gui.time.sleep", lambda _: None),
-            patch("beam.gui.threading.Thread", ImmediateThread),
-            patch("beam.gui.subprocess.run", record_run),
+            patch("beam.gui_focus.time.sleep", lambda _: None),
+            patch("beam.gui_focus.threading.Thread", ImmediateThread),
+            patch("beam.gui_focus.subprocess.run", record_run),
         ):
             gui.focus_on_launch(FakePywebviewWindow(native))
 

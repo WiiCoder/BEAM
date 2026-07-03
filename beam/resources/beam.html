@@ -215,7 +215,7 @@
   .card .ident .cli .cli-logo-sm { width: 12px; height: 12px; display: inline-grid; place-items: center; flex-shrink: 0; }
   .card .ident .cli .cli-logo-sm svg { width: 100%; height: 100%; display: block; }
   .card .col-side .terminal { max-width: 100%; font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card .meta { margin-top: 4px; font-size: 11.5px; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
+  .card .meta { margin-top: 4px; font-size: 11.5px; color: var(--text-2); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .card .meta .state { font-weight: 600; }
   .card .meta .state.busy { color: var(--c-busy); }
   /* 运行中会话的响应计时：紧跟状态、等宽数字、低调灰色，避免抢状态灯的视觉 */
@@ -912,9 +912,10 @@
     if (!card) return;
     const taskId = card.dataset.taskId;
     if (!taskId) return;
+    const actionTaskId = card.dataset.actionTaskId || taskId;
     setFooter("正在定位终端...");
     if (!window.pywebview?.api) return setFooter("未连接到本地 API");
-    const result = await window.pywebview.api.focus_task(taskId);
+    const result = await window.pywebview.api.focus_task(actionTaskId);
     setFooter(result.message);
   });
 
@@ -1080,6 +1081,20 @@
     if (card) {
       event.preventDefault();
       const taskId = card.dataset.taskId;
+      const virtualType = card.dataset.virtualType || "";
+      if (virtualType === "background-terminal") {
+        const parentTaskId = card.dataset.parentTaskId || card.dataset.actionTaskId || "";
+        openMenu(card.querySelector(".title")?.textContent || "后台终端", [
+          {
+            icon: IC.term,
+            label: "打开父会话终端",
+            run: () => parentTaskId
+              ? callApi("open_task_terminal", parentTaskId)
+              : setFooter("后台终端没有可打开的父会话"),
+          },
+        ], event.clientX, event.clientY);
+        return;
+      }
       openMenu(card.querySelector(".title")?.textContent || "会话", [
         { icon: IC.resume, label: "恢复会话（上次终端）", run: () => callApi("resume_task", taskId, false) },
         { icon: IC.shield, label: "恢复会话（权限）", run: () => callApi("resume_task", taskId, true) },
@@ -1156,14 +1171,20 @@
     const primaryKind = groupMode === "cli" ? "cli" : "project";
     const primaryOrder = groupOrder(DATA, primaryKey);
 
-    // 子会话（如 Claude 通过 MCP 调用 codex）挂到父会话名下：从顶层移除，渲染到父卡片下方。
+    // 子会话（如 Claude 通过 MCP 调用 codex）和 Codex 后台终端挂到父会话名下：
+    // 从顶层移除，渲染到父卡片下方，保持和 Claude 子会话一致的树形结构。
     const byId = new Map(DATA.map(item => [item.id, item]));
     const childrenOf = new Map();
+    const addChild = (parentId, child) => {
+      if (!childrenOf.has(parentId)) childrenOf.set(parentId, []);
+      childrenOf.get(parentId).push(child);
+    };
     DATA.forEach(item => {
       if (item.parentId && byId.has(item.parentId)) {
-        if (!childrenOf.has(item.parentId)) childrenOf.set(item.parentId, []);
-        childrenOf.get(item.parentId).push(item);
+        addChild(item.parentId, item);
       }
+      const bgChild = backgroundTerminalChild(item);
+      if (bgChild) addChild(item.id, bgChild);
     });
     // 仅当父会话在当前筛选下可见时才嵌套；否则子会话回退为顶层，避免被隐藏的父会话连带藏掉。
     const nestedUnderVisible = item =>
@@ -1194,7 +1215,10 @@
           const kids = shownChildren[i];
           const node = document.createElement("div");
           node.className = "snode" + (kids.length && subCollapsed.has(item.id) ? " collapsed" : "");
-          node.appendChild(buildCard(item, { childCount: kids.length }));
+          node.appendChild(buildCard(item, {
+            childCount: kids.length,
+            childLabel: childBadgeLabel(kids),
+          }));
           if (kids.length) {
             const subtree = document.createElement("div");
             subtree.className = "subtree";
@@ -1217,6 +1241,42 @@
         <div>${escapeHtml(hint)}</div>
       </div>`;
     }
+  }
+
+  function backgroundTerminalChild(parent) {
+    const bg = parent.backgroundTerminal;
+    if (!bg) return null;
+    const sessionId = bg.sessionId || bg.session_id || "";
+    const cmd = String(bg.cmd || "").trim();
+    return {
+      id: `${parent.id}:background-terminal:${sessionId || "active"}`,
+      src: parent.src,
+      project: parent.project,
+      projectPath: parent.projectPath,
+      state: "busy",
+      status: "running",
+      statusText: "后台终端",
+      title: cmd || "后台终端正在运行",
+      message: cmd,
+      source: parent.source,
+      terminal: "",
+      terminalSessionId: sessionId,
+      agents: 0,
+      parentId: parent.id,
+      tokens: 0,
+      tokensTotal: 0,
+      cost: 0,
+      updatedAt: parent.updatedAt,
+      runningSince: parent.runningSince,
+      virtualType: "background-terminal",
+    };
+  }
+
+  function childBadgeLabel(kids) {
+    if (!kids.length) return "";
+    const allBackground = kids.every(kid => kid.virtualType === "background-terminal");
+    if (allBackground) return kids.length > 1 ? `${kids.length} 后台终端` : "后台终端";
+    return `${kids.length} 子会话`;
   }
 
   function groupOrder(rows, key) {
@@ -1258,6 +1318,13 @@
     card.className = "card" + (opts.isChild ? " sub" : "")
       + ((!opts.isChild && opts.childCount > 0) ? " has-children" : "");
     card.dataset.taskId = item.id;
+    if (item.parentId) card.dataset.parentTaskId = item.parentId;
+    if (item.virtualType) {
+      card.dataset.virtualType = item.virtualType;
+      if (item.virtualType === "background-terminal" && item.parentId) {
+        card.dataset.actionTaskId = item.parentId;
+      }
+    }
     const stateHtml = `<span class="state ${escapeAttr(item.state)}">${escapeHtml(item.statusText || STATE_TEXT[item.state] || item.state)}</span>`;
     // 运行中会话：状态后跟随本次响应的实时计时（由 tickTimers 每秒就地刷新）
     const timerHtml = (item.state === "busy" && item.runningSince > 0)
@@ -1269,7 +1336,7 @@
       : "";
     // 父卡片上标注被它调用的子会话数（如 Claude → MCP codex）；徽标兼作展开/收起开关
     const subsHtml = (opts.childCount > 0)
-      ? `<span class="subs" title="展开 / 收起子会话">${SUBFORK}${opts.childCount} 子会话${SUBCHEV}</span>`
+      ? `<span class="subs" title="展开 / 收起子项">${SUBFORK}${escapeHtml(opts.childLabel || `${opts.childCount} 子会话`)}${SUBCHEV}</span>`
       : "";
     // 该会话当前上下文窗口大小（最近一轮的 token 足迹，对齐 Claude Code 的实时计）：K/M
     // 换算后放到右列（原终端名位置），hover 看精确值、累计吞吐与成本
@@ -1279,7 +1346,10 @@
       : "";
     // 右列按分组维度只展示其一：按 CLI 分组显示项目名，否则显示品牌（logo + 名称）
     let identInner;
-    if (groupMode === "cli") {
+    if (item.virtualType === "background-terminal") {
+      const termText = item.terminalSessionId ? `终端 #${item.terminalSessionId}` : "终端";
+      identInner = `<span class="cli"><span class="cli-logo-sm">${IC.term}</span>${escapeHtml(termText)}</span>`;
+    } else if (groupMode === "cli") {
       identInner = `<span class="proj">${escapeHtml(item.project)}</span>`;
     } else {
       const cliName = (TOOLS[item.src] && TOOLS[item.src].name) || item.src;
@@ -1290,7 +1360,7 @@
       <div class="light"><span class="bulb ${escapeAttr(item.state)}"></span></div>
       <div class="body">
         <div class="col-main">
-          <div class="title">${escapeHtml(item.title)}</div>
+          <div class="title"${item.message ? ` title="${escapeAttr(item.message)}"` : ""}>${escapeHtml(item.title)}</div>
           <div class="meta">${stateHtml}${timerHtml}${agentsHtml}${subsHtml}</div>
         </div>
         <div class="col-side">
@@ -1318,7 +1388,8 @@
       tasks: DATA.map(item => [
         item.id, item.src, item.project, item.state, item.statusText,
         item.title, item.message, item.source, item.terminal, item.updatedAt, item.agents, item.parentId,
-        item.tokens, item.runningSince,
+        item.tokens, item.runningSince, item.backgroundTerminal && item.backgroundTerminal.cmd,
+        item.backgroundTerminal && item.backgroundTerminal.count,
       ]),
     });
   }

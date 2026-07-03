@@ -49,6 +49,57 @@ class ClaudeDiscoveryTitleTests(unittest.TestCase):
 
         self.assertEqual(tasks[0]["title"], "New Chat")
 
+    def test_old_live_status_file_takes_precedence_over_active_empty_project_log(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sessions = root / "sessions"
+            projects = root / "projects"
+            project_dir = projects / "-tmp-beam"
+            sessions.mkdir()
+            project_dir.mkdir(parents=True)
+            cwd = "/tmp/beam"
+            status_file = sessions / "12345.json"
+            log_file = project_dir / "live-session.jsonl"
+            write_json(
+                status_file,
+                {
+                    "sessionId": "live-session",
+                    "cwd": cwd,
+                    "status": "idle",
+                    "pid": 12345,
+                    "updatedAt": "2026-07-01T08:00:00Z",
+                    "statusUpdatedAt": "2026-07-01T08:00:00Z",
+                },
+            )
+            write_jsonl(
+                log_file,
+                [
+                    {
+                        "sessionId": "live-session",
+                        "cwd": cwd,
+                        "type": "summary",
+                        "summary": "/clear",
+                    }
+                ],
+            )
+            old = 1_782_874_100
+            fresh = 1_783_022_400
+            os.utime(status_file, (old, old))
+            os.utime(log_file, (fresh, fresh))
+
+            with (
+                patch("beam.config.claude_sessions_dir", return_value=sessions),
+                patch("beam.config.claude_projects_dir", return_value=projects),
+                patch("beam.discovery.pid_exists", return_value=True),
+            ):
+                tasks = discover_claude()
+
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0]["id"], "session:claude:live-session")
+        self.assertEqual(tasks[0]["title"], "New Chat")
+        self.assertEqual(tasks[0]["status"], "needs_input")
+        self.assertEqual(tasks[0]["message"], "Claude status: idle")
+
     def test_live_session_uses_latest_project_log_after_slash_resume(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -19,5 +19,8 @@ __pycache__/
 scratch_*
 *.iconset/
 
+# Prototype state
+prototypes/.prototype-beam-state.json
+
 # macOS
 .DS_Store

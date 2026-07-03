@@ -14,9 +14,11 @@
 #      assistant downloaded to scratch.
 #   2) Install:   sudo installer -pkg /path/to/python-3.13.x-macos11.pkg -target /
 #
-# Then just run:  ./build-universal.sh
+# Then just run:  ./scripts/build-universal.sh
 set -euo pipefail
-cd "$(dirname "$0")"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$ROOT_DIR"
 
 # Find a universal2 python.org interpreter.
 PYU2="${BEAM_U2_PYTHON:-}"
@@ -50,4 +52,4 @@ echo "==> 安装依赖（universal2 wheels）"
 .venv-u2/bin/python -m pip install -q -r requirements.txt py2app
 
 echo "==> 打 universal2 包"
-BEAM_PYTHON=.venv-u2/bin/python BEAM_ARCH=universal2 ./build.sh "$@"
+BEAM_PYTHON=.venv-u2/bin/python BEAM_ARCH=universal2 ./scripts/build.sh "$@"
