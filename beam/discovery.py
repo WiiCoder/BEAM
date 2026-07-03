@@ -52,7 +52,10 @@ from .discovery_opencode import (
 from .state import pid_exists
 from .terminal import (
     ancestor_pids,
+    cwd_for_pid,
     enrich_task_location,
+    list_processes,
+    process_location,
     process_parent_map,
 )
 
@@ -64,7 +67,9 @@ __all__ = [
     "NEW_CHAT_TITLE",
     "active_codex_thread_by_cwd",
     "claude_log_session_id",
+    "claude_live_process",
     "claude_prompt_for_session",
+    "claude_project_log_status",
     "claude_running_agents",
     "claude_session_log",
     "claude_status",
@@ -222,7 +227,9 @@ def discover_claude() -> list[dict[str, Any]]:
         session_id = claude_log_session_id(path)
         prompt = first_claude_user_prompt(path)
         updated = datetime.fromtimestamp(path.stat().st_mtime)
-        status = "running" if is_active(updated) else "stale"
+        live = claude_live_process(cwd)
+        pid = live.get("pid") if isinstance(live.get("pid"), int) else 0
+        status = claude_project_log_status(path, alive=bool(pid))
         tasks.append(
             discovered_task(
                 tool="claude",
@@ -233,6 +240,7 @@ def discover_claude() -> list[dict[str, Any]]:
                 message="discovered from Claude project log",
                 updated_at=updated,
                 source=str(path),
+                pid=pid,
             )
         )
     return tasks
@@ -259,6 +267,64 @@ def claude_status_file_has_live_pid(path: Path) -> bool:
         return False
     pid = obj.get("pid")
     return isinstance(pid, int) and pid > 0 and pid_exists(pid)
+
+
+def claude_live_process(cwd: str) -> dict[str, Any]:
+    if not cwd:
+        return {}
+    for proc in list_processes():
+        if not is_claude_cli_process(str(proc.get("args") or "")):
+            continue
+        pid = proc["pid"]
+        if cwd_for_pid(pid) != cwd:
+            continue
+        return process_location(pid)
+    return {}
+
+
+def is_claude_cli_process(args: str) -> bool:
+    argv0 = args.split(None, 1)[0] if args else ""
+    return Path(argv0).name == "claude"
+
+
+def claude_project_log_status(path: Path, alive: bool) -> str:
+    if not alive:
+        return "stale"
+    return infer_claude_project_log_status(tail_jsonl_objects(path, max_lines=200)) or "needs_input"
+
+
+def infer_claude_project_log_status(events: list[dict[str, Any]]) -> str:
+    for obj in reversed(events):
+        record_type = obj.get("type")
+        if record_type == "assistant":
+            message = obj.get("message")
+            if not isinstance(message, dict):
+                continue
+            if message.get("isApiErrorMessage") or obj.get("isApiErrorMessage"):
+                return "failed"
+            if message.get("stop_reason") == "end_turn":
+                return "needs_input"
+            return "running"
+        if record_type != "user":
+            continue
+        message = obj.get("message")
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if contains_claude_tool_result(content):
+            return "running"
+        candidate = clean_title_text(content)
+        if is_meaningful_user_prompt(candidate):
+            return "running"
+        if candidate.startswith("<command-name>/clear") or candidate.startswith("<command-name>/new"):
+            return "needs_input"
+    return ""
+
+
+def contains_claude_tool_result(value: Any) -> bool:
+    if isinstance(value, list):
+        return any(isinstance(item, dict) and item.get("type") == "tool_result" for item in value)
+    return False
 
 
 def first_claude_jsonl_meta(path: Path) -> dict[str, Any]:

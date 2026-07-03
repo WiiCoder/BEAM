@@ -186,6 +186,70 @@ class ClaudeDiscoveryTitleTests(unittest.TestCase):
 
         self.assertEqual(tasks[0]["title"], "New Chat")
 
+    def test_project_log_without_live_process_is_stale_even_when_recent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sessions = root / "sessions"
+            projects = root / "projects"
+            project_dir = projects / "-tmp-beam"
+            sessions.mkdir()
+            project_dir.mkdir(parents=True)
+            session_file = project_dir / "session-1.jsonl"
+            write_jsonl(
+                session_file,
+                [
+                    {
+                        "sessionId": "session-1",
+                        "cwd": "/tmp/beam",
+                        "type": "user",
+                        "message": {"content": "<command-name>/clear</command-name>"},
+                    },
+                    {"type": "last-prompt", "sessionId": "session-1"},
+                ],
+            )
+
+            with (
+                patch("beam.config.claude_sessions_dir", return_value=sessions),
+                patch("beam.config.claude_projects_dir", return_value=projects),
+                patch("beam.discovery.claude_live_process", return_value={}),
+            ):
+                tasks = discover_claude()
+
+        self.assertEqual(tasks[0]["title"], "New Chat")
+        self.assertEqual(tasks[0]["status"], "stale")
+
+    def test_live_project_log_new_session_without_prompt_needs_input(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sessions = root / "sessions"
+            projects = root / "projects"
+            project_dir = projects / "-tmp-beam"
+            sessions.mkdir()
+            project_dir.mkdir(parents=True)
+            session_file = project_dir / "session-1.jsonl"
+            write_jsonl(
+                session_file,
+                [
+                    {
+                        "sessionId": "session-1",
+                        "cwd": "/tmp/beam",
+                        "type": "user",
+                        "message": {"content": "<command-name>/new</command-name>"},
+                    }
+                ],
+            )
+
+            with (
+                patch("beam.config.claude_sessions_dir", return_value=sessions),
+                patch("beam.config.claude_projects_dir", return_value=projects),
+                patch("beam.discovery.claude_live_process", return_value={"pid": 12345}),
+            ):
+                tasks = discover_claude()
+
+        self.assertEqual(tasks[0]["title"], "New Chat")
+        self.assertEqual(tasks[0]["status"], "needs_input")
+        self.assertEqual(tasks[0]["pid"], 12345)
+
 
 if __name__ == "__main__":
     unittest.main()
