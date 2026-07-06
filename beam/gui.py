@@ -15,6 +15,7 @@ from .state import mark_stale_tasks, read_state, seed_demo_state, state_path, wr
 from .gui_focus import close_later, focus_on_launch
 from .terminal import (
     available_terminals,
+    copy_to_clipboard,
     ensure_user_path,
     enrich_task_location,
     focus_task_terminal,
@@ -488,6 +489,20 @@ class BeamApi:
         if info.get("tty") and info.get("terminal_app"):
             return {"message": focus_task_terminal(task)}
         return {"message": open_in_terminal(_task_cwd(task), _task_terminal(task))}
+
+    def copy_session_id(self, task_id: str) -> dict[str, str]:
+        """Copy a session's id to the clipboard for quick log / issue lookup.
+
+        Discovered sessions embed a real id in their task id
+        (session:<tool>:<id>); wrapper-created tasks have none, so we fall back
+        to the task id itself rather than copying an empty string.
+        """
+        task_id = str(task_id or "")
+        session_id = _session_id({"id": task_id}) or task_id
+        if not session_id:
+            return {"message": "没有可复制的会话 ID"}
+        err = copy_to_clipboard(session_id)
+        return {"message": err or f"已复制会话 ID：{session_id}"}
 
     def current_tasks(self) -> dict[str, dict[str, Any]]:
         mark_stale_tasks()

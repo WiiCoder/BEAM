@@ -549,6 +549,20 @@ def _merge_paths(primary: str, secondary: str) -> str:
     return os.pathsep.join(merged)
 
 
+def copy_to_clipboard(text: str) -> str:
+    """Put `text` on the macOS clipboard via pbcopy.
+
+    We copy from Python rather than the webview because WKWebView gates the JS
+    clipboard API behind a secure context that the local file:// page can't
+    satisfy. Returns "" on success, or an error message.
+    """
+    try:
+        subprocess.run(["pbcopy"], input=text or "", text=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return f"复制失败：{exc}"
+    return ""
+
+
 def open_in_finder(path: str) -> str:
     if not path:
         return "没有可打开的路径"
