@@ -1876,6 +1876,22 @@
   }
 
   /* —— usage trend chart (dual axis) —— */
+  // 用 Catmull-Rom 转三次贝塞尔，沿数据点描一条平滑曲线（首尾点自然收束）
+  function tracePath(ctx, pts) {
+    const n = pts.length;
+    if (!n) return;
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    if (n < 3) { for (let i = 1; i < n; i++) ctx.lineTo(pts[i][0], pts[i][1]); return; }
+    for (let i = 0; i < n - 1; i++) {
+      const p0 = pts[i - 1] || pts[i];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[i + 2] || p2;
+      const c1x = p1[0] + (p2[0] - p0[0]) / 6, c1y = p1[1] + (p2[1] - p0[1]) / 6;
+      const c2x = p2[0] - (p3[0] - p1[0]) / 6, c2y = p2[1] - (p3[1] - p1[1]) / 6;
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, p2[0], p2[1]);
+    }
+  }
   function drawUsageChart(points) {
     if (!usageCanvas || usageCanvas.offsetParent === null) return;
     const cssW = usageCanvas.clientWidth || 320;
@@ -1943,8 +1959,9 @@
     if (n) {
       // area fill (cacheRead)
       shown.filter(s => s.fill).forEach(s => {
+        const pts = points.map((p, i) => [xAt(i), yOf(s, p[s.key] || 0)]);
         ctx.beginPath();
-        points.forEach((p, i) => { const x = xAt(i), y = yOf(s, p[s.key] || 0); i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); });
+        tracePath(ctx, pts);
         ctx.lineTo(xAt(n - 1), padT + plotH);
         ctx.lineTo(xAt(0), padT + plotH);
         ctx.closePath();
@@ -1957,8 +1974,9 @@
         ctx.lineWidth = s.dash ? 1.6 : 1.8;
         ctx.lineJoin = "round"; ctx.lineCap = "round";
         ctx.setLineDash(s.dash ? [5, 4] : []);
+        const pts = points.map((p, i) => [xAt(i), yOf(s, p[s.key] || 0)]);
         ctx.beginPath();
-        points.forEach((p, i) => { const x = xAt(i), y = yOf(s, p[s.key] || 0); i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); });
+        tracePath(ctx, pts);
         ctx.stroke();
         ctx.setLineDash([]);
       });
