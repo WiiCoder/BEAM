@@ -218,6 +218,39 @@ class ClaudeDiscoveryTitleTests(unittest.TestCase):
         self.assertEqual(tasks[0]["title"], "New Chat")
         self.assertEqual(tasks[0]["status"], "stale")
 
+    def test_local_command_stdout_is_not_used_as_title(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sessions = root / "sessions"
+            projects = root / "projects"
+            project_dir = projects / "-tmp-beam"
+            sessions.mkdir()
+            project_dir.mkdir(parents=True)
+            session_file = project_dir / "session-1.jsonl"
+            write_jsonl(
+                session_file,
+                [
+                    {
+                        "sessionId": "session-1",
+                        "cwd": "/tmp/beam",
+                        "type": "user",
+                        "message": {
+                            "content": "<local-command-stdout>Set model to 1m Fable 5"
+                            " (claude-fable-5-1m)</local-command-stdout>"
+                        },
+                    }
+                ],
+            )
+
+            with (
+                patch("beam.config.claude_sessions_dir", return_value=sessions),
+                patch("beam.config.claude_projects_dir", return_value=projects),
+                patch("beam.discovery.claude_live_process", return_value={"pid": 12345}),
+            ):
+                tasks = discover_claude()
+
+        self.assertEqual(tasks[0]["title"], "New Chat")
+
     def test_live_project_log_new_session_without_prompt_needs_input(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -150,6 +150,8 @@ def is_meaningful_user_prompt(text: str) -> bool:
     blocked_prefixes = (
         "<environment_context>",
         "<local-command-caveat>",
+        "<local-command-stdout>",
+        "<local-command-stderr>",
         "<command-name>",
         "<user_shell_command>",
         "<?xml",
