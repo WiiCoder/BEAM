@@ -320,6 +320,16 @@
   .ctx-sub .ci > span:not(.ci-logo):not(.perm) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ctx-sub .ci .perm { margin-left: auto; font-size: 10px; font-weight: 700; color: var(--c-busy); }
 
+  /* —— custom <select> popup (opens below the control instead of the native macOS overlay) —— */
+  .select-pop { position: fixed; z-index: 300; min-width: 120px; max-width: min(320px, calc(100vw - 16px)); max-height: 264px; overflow-y: auto;
+    padding: 5px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    box-shadow: 0 14px 36px rgba(0,0,0,.18), 0 2px 10px rgba(0,0,0,.08); display: none; }
+  .select-pop.show { display: block; }
+  .select-pop .sp-item { padding: 8px 11px; border-radius: 7px; font-size: 12.5px; color: var(--text);
+    cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; }
+  .select-pop .sp-item:hover { background: var(--hover); }
+  .select-pop .sp-item.sel { color: var(--accent); font-weight: 600; background: var(--accent-soft); }
+
   /* —— statistics —— */
   .card-box { border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
 
@@ -2192,8 +2202,60 @@
     usageCanvas.addEventListener("mouseleave", () => { drawUsageChart(currentRange().series); hideUsageTip(); });
     window.addEventListener("resize", () => { if (currentView === "stats") drawUsageChart(currentRange().series); });
   }
+  /* —— custom dropdown: 让 <select> 的弹窗在控件下方展开，而不是原生 macOS 那种盖住控件的浮层 —— */
+  function initSelectPopups() {
+    const pop = document.createElement("div");
+    pop.className = "select-pop";
+    document.body.appendChild(pop);
+    let openSel = null;
+
+    const close = () => { pop.classList.remove("show"); openSel = null; };
+    function open(sel) {
+      openSel = sel;
+      pop.innerHTML = Array.from(sel.options).map((o, i) =>
+        `<div class="sp-item${o.value === sel.value ? " sel" : ""}" data-idx="${i}" title="${escapeAttr(o.textContent)}">${escapeHtml(o.textContent)}</div>`
+      ).join("");
+      const r = sel.getBoundingClientRect();
+      pop.style.minWidth = r.width + "px";
+      pop.style.left = "-9999px"; pop.style.top = "0px";
+      pop.classList.add("show");
+      const pr = pop.getBoundingClientRect();
+      const gap = 4;
+      // 默认贴着控件下沿展开；只有下方放不下且上方更宽裕时才向上翻。
+      let top = r.bottom + gap;
+      if (top + pr.height > window.innerHeight - 8 && r.top - gap - pr.height > 8) top = r.top - gap - pr.height;
+      const left = Math.min(r.left, window.innerWidth - pr.width - 8);
+      pop.style.left = Math.max(6, left) + "px";
+      pop.style.top = Math.max(6, top) + "px";
+      pop.querySelector(".sp-item.sel")?.scrollIntoView({ block: "nearest" });
+    }
+
+    document.querySelectorAll(".filter-row select, .chart-head2 .range-pick").forEach(sel => {
+      sel.addEventListener("mousedown", e => {
+        e.preventDefault();               // 抑制原生（会盖住控件的）下拉
+        sel.focus();
+        openSel === sel ? close() : open(sel);
+      });
+    });
+    pop.addEventListener("mousedown", e => e.preventDefault());   // 点选项时别让 select 失焦
+    pop.addEventListener("click", e => {
+      const item = e.target.closest(".sp-item");
+      if (!item || !openSel) return;
+      const sel = openSel, val = sel.options[Number(item.dataset.idx)]?.value ?? "";
+      close();
+      if (sel.value !== val) { sel.value = val; sel.dispatchEvent(new Event("change", { bubbles: true })); }
+    });
+    document.addEventListener("mousedown", e => {
+      if (openSel && !pop.contains(e.target) && e.target !== openSel) close();
+    });
+    document.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+  }
+
   initStats();
   initSettings();
+  initSelectPopups();
 </script>
 </body>
 </html>
