@@ -23,6 +23,8 @@ from .discovery_core import (
 )
 from .terminal import codex_live_pids_by_cwd, session_holder_pids
 
+PLAN_STATUSES = {"pending", "in_progress", "completed"}
+
 
 def discover_codex(now: datetime | None = None) -> list[dict[str, Any]]:
     now = now or datetime.now()
@@ -86,6 +88,9 @@ def codex_task_from_rollout(path: Path, holders: dict[str, int]) -> dict[str, An
         pid=pid,
         status_changed_at=status_changed,
     )
+    plan = codex_plan_metadata(events)
+    if plan:
+        task["plan"] = plan
     if status == "running":
         task.update(codex_background_terminal_metadata(events))
     return task
@@ -148,6 +153,9 @@ def codex_task_from_thread(
         pid=pid,
         status_changed_at=status_changed,
     )
+    plan = codex_plan_metadata(events)
+    if plan:
+        task["plan"] = plan
     if status == "running":
         task.update(codex_background_terminal_metadata(events))
     return task
@@ -559,6 +567,59 @@ def parse_codex_tool_args(value: Any) -> dict[str, Any]:
     except json.JSONDecodeError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+def codex_plan_metadata(events: list[dict[str, Any]]) -> dict[str, Any]:
+    for obj in reversed(events):
+        if obj.get("type") != "response_item":
+            continue
+        payload = obj.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("type") != "function_call" or payload.get("name") != "update_plan":
+            continue
+        args = parse_codex_tool_args(payload.get("arguments"))
+        plan = args.get("plan")
+        if not isinstance(plan, list):
+            continue
+        items = codex_plan_items(plan)
+        if not items:
+            continue
+        completed = sum(1 for item in items if item["status"] == "completed")
+        open_count = len(items) - completed
+        metadata: dict[str, Any] = {
+            "items": items,
+            "open": open_count,
+            "completed": completed,
+            "total": len(items),
+        }
+        explanation = clean_plan_text(args.get("explanation"), limit=180)
+        if explanation:
+            metadata["explanation"] = explanation
+        return metadata
+    return {}
+
+
+def codex_plan_items(plan: list[Any]) -> list[dict[str, str]]:
+    items: list[dict[str, str]] = []
+    for raw in plan:
+        if not isinstance(raw, dict):
+            continue
+        step = clean_plan_text(raw.get("step"), limit=180)
+        if not step:
+            continue
+        status = str(raw.get("status") or "pending")
+        if status not in PLAN_STATUSES:
+            status = "pending"
+        items.append({"step": step, "status": status})
+    return items
+
+
+def clean_plan_text(value: Any, limit: int) -> str:
+    text = " ".join(str(value or "").replace("\n", " ").split())
+    if len(text) > limit:
+        text = text[: limit - 3].rstrip() + "..."
+    return text
 
 
 def parse_background_session_id(value: Any) -> int:

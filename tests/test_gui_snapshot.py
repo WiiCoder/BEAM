@@ -35,6 +35,49 @@ class BeamApiSnapshotTests(unittest.TestCase):
             },
         )
 
+    def test_ui_task_passes_codex_plan_to_card_row(self) -> None:
+        row = BeamApi().ui_task(
+            "session:codex:test",
+            {
+                "id": "session:codex:test",
+                "tool": "codex",
+                "title": "Build release",
+                "cwd": "/tmp/beam",
+                "status": "running",
+                "updated_at": datetime.fromtimestamp(1_782_897_300).isoformat(),
+                "plan": {
+                    "items": [
+                        {"step": "Inspect current card", "status": "completed"},
+                        {"step": "Render plan chip", "status": "in_progress"},
+                        {"step": "Run tests", "status": "pending"},
+                    ],
+                    "open": 2,
+                    "completed": 1,
+                    "total": 3,
+                },
+            },
+        )
+
+        self.assertEqual(row["plan"]["open"], 2)
+        self.assertEqual(row["plan"]["completed"], 1)
+        self.assertEqual(row["plan"]["total"], 3)
+        self.assertEqual(
+            row["plan"]["items"],
+            [
+                {"step": "Inspect current card", "status": "completed"},
+                {"step": "Render plan chip", "status": "in_progress"},
+                {"step": "Run tests", "status": "pending"},
+            ],
+        )
+
+    def test_session_card_contains_plan_toggle_ui(self) -> None:
+        html_path = Path(__file__).resolve().parents[1] / "beam" / "resources" / "beam.html"
+        html = html_path.read_text()
+
+        self.assertIn("planExpanded", html)
+        self.assertIn("plan-chip", html)
+        self.assertIn("plan-panel", html)
+
     def test_background_terminal_context_menu_does_not_offer_resume(self) -> None:
         html_path = Path(__file__).resolve().parents[1] / "beam" / "resources" / "beam.html"
         html = html_path.read_text()

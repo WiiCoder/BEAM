@@ -145,6 +145,41 @@ def timestamp_value(value: Any) -> float:
         return 0
 
 
+def ui_plan(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    raw_items = value.get("items")
+    if not isinstance(raw_items, list):
+        return None
+    items: list[dict[str, str]] = []
+    for raw in raw_items:
+        if not isinstance(raw, dict):
+            continue
+        step = str(raw.get("step") or "").strip()
+        if not step:
+            continue
+        status = str(raw.get("status") or "pending")
+        if status not in ("pending", "in_progress", "completed"):
+            status = "pending"
+        items.append({"step": step, "status": status})
+    if not items:
+        return None
+    completed = sum(1 for item in items if item["status"] == "completed")
+    open_count = len(items) - completed
+    try:
+        open_count = int(value.get("open", open_count))
+    except (TypeError, ValueError):
+        open_count = len(items) - completed
+    open_count = max(0, min(len(items), open_count))
+    return {
+        "items": items,
+        "open": open_count,
+        "completed": completed,
+        "total": len(items),
+        "explanation": str(value.get("explanation") or "").strip(),
+    }
+
+
 def _task_cwd(task: dict[str, Any]) -> str:
     return str(task.get("cwd") or task.get("process_cwd") or "")
 
@@ -501,6 +536,7 @@ class BeamApi:
         background_terminal = task.get("background_terminal")
         if not isinstance(background_terminal, dict):
             background_terminal = {}
+        plan = ui_plan(task.get("plan"))
         # 用户给该项目目录设过别名时用别名做分组名（如 backend -> coassist-backend），
         # 否则回退文件夹名。别名进入 project 字段后，分组/字母排序/配色/显示全部自动生效。
         project = config.project_alias(cwd) or compact_path(cwd)
@@ -522,6 +558,7 @@ class BeamApi:
                 "sessionId": int(background_terminal.get("session_id") or 0),
                 "count": int(background_terminal.get("count") or 0),
             } if background_terminal else None,
+            "plan": plan,
             "parentId": str(task.get("parent_id") or ""),
             "tokens": int(task.get("tokens") or 0),
             "tokensTotal": int(task.get("tokens") or 0),

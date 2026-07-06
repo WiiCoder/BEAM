@@ -107,6 +107,22 @@ def codex_background_rows(session_id: str, cwd: str, prompt: str, exited: bool =
     return rows
 
 
+def codex_plan_call(plan: list[dict], explanation: str = "") -> dict:
+    args: dict[str, object] = {"plan": plan}
+    if explanation:
+        args["explanation"] = explanation
+    return {
+        "timestamp": "2026-07-01T08:02:00Z",
+        "type": "response_item",
+        "payload": {
+            "type": "function_call",
+            "name": "update_plan",
+            "arguments": json.dumps(args, ensure_ascii=False),
+            "call_id": "call-plan",
+        },
+    }
+
+
 def write_codex_state(home: Path, rows: list[dict]) -> Path:
     db_path = home / "state_5.sqlite"
     conn = sqlite3.connect(db_path)
@@ -284,6 +300,56 @@ class CodexDiscoveryTests(unittest.TestCase):
                 tasks = {task["id"]: task for task in discover_codex(now=CODEX_FIXTURE_NOW)}
 
         self.assertNotIn("background_terminal", tasks["session:codex:build"])
+
+    def test_latest_update_plan_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "sessions"
+            day = root / "2026" / "07" / "01"
+            day.mkdir(parents=True)
+            cwd = str(Path(tmp) / "beam")
+            rollout = day / "rollout-plan.jsonl"
+            rows = codex_rows("plan", cwd, "add plan chip", "task_started")
+            rows.append(
+                codex_plan_call(
+                    [
+                        {"step": "Read session card code", "status": "completed"},
+                        {"step": "Add plan badge", "status": "in_progress"},
+                    ],
+                    "old plan",
+                )
+            )
+            rows.append(
+                codex_plan_call(
+                    [
+                        {"step": "Read session card code", "status": "completed"},
+                        {"step": "Add plan badge", "status": "in_progress"},
+                        {"step": "Run focused tests", "status": "pending"},
+                    ],
+                    "latest plan",
+                )
+            )
+            write_jsonl(rollout, rows)
+
+            with (
+                patch("beam.config.codex_sessions_dir", return_value=root),
+                patch("beam.discovery_codex.session_holder_pids", return_value={str(rollout): 123}),
+                patch("beam.discovery_codex.codex_live_pids_by_cwd", return_value={}),
+            ):
+                tasks = {task["id"]: task for task in discover_codex(now=CODEX_FIXTURE_NOW)}
+
+        plan = tasks["session:codex:plan"]["plan"]
+        self.assertEqual(plan["open"], 2)
+        self.assertEqual(plan["completed"], 1)
+        self.assertEqual(plan["total"], 3)
+        self.assertEqual(plan["explanation"], "latest plan")
+        self.assertEqual(
+            plan["items"],
+            [
+                {"step": "Read session card code", "status": "completed"},
+                {"step": "Add plan badge", "status": "in_progress"},
+                {"step": "Run focused tests", "status": "pending"},
+            ],
+        )
 
     def test_new_thread_without_prompt_is_titled_new_chat(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

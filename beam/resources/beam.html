@@ -235,6 +235,38 @@
   .card .meta .subs:hover { border-color: var(--text-3); color: var(--text); }
   .card .meta .subs .tw { width: 10px; height: 10px; color: var(--text-3); transition: transform .18s ease; }
   .snode.collapsed .subs .tw { transform: rotate(-90deg); }
+  .card .meta .plan-chip {
+    appearance: none; border: 1px solid var(--border); background: var(--panel-2);
+    color: var(--text-2); border-radius: 999px; padding: 1px 7px 1px 6px;
+    font: inherit; font-size: 10.5px; line-height: 1.6; font-weight: 700;
+    display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+    user-select: none; transition: border-color .12s ease, color .12s ease, background-color .12s ease, transform .08s ease;
+  }
+  .card .meta .plan-chip:hover { border-color: var(--text-3); color: var(--text); background: #fff; }
+  .card .meta .plan-chip:active { transform: scale(.97); }
+  .card .meta .plan-chip svg { width: 10px; height: 10px; flex-shrink: 0; }
+  .card .meta .plan-chip .tw { color: var(--text-3); transition: transform .18s ease; }
+  .card.plan-open .meta .plan-chip .tw { transform: rotate(180deg); }
+  .plan-panel { margin-top: 8px; display: flex; flex-direction: column; gap: 3px; max-width: 100%; }
+  .plan-row {
+    display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 7px;
+    align-items: start; min-height: 22px; padding: 2px 0; color: var(--text-2);
+  }
+  .plan-mark {
+    width: 10px; height: 10px; border-radius: 50%; margin-top: 4px;
+    border: 1.5px solid var(--text-3); position: relative; flex-shrink: 0;
+  }
+  .plan-row.in_progress .plan-mark { border-color: var(--c-busy); background: var(--c-busy); box-shadow: 0 0 0 3px rgba(245,158,11,.14); }
+  .plan-row.completed .plan-mark { border-color: var(--c-idle); background: var(--c-idle); }
+  .plan-row.completed .plan-mark::after {
+    content: ""; position: absolute; left: 2px; top: 2px; width: 4px; height: 2px;
+    border-left: 1.5px solid #fff; border-bottom: 1.5px solid #fff; transform: rotate(-45deg);
+  }
+  .plan-step { min-width: 0; font-size: 12px; line-height: 1.45; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .plan-row.completed .plan-step { color: var(--text-3); text-decoration: line-through; text-decoration-thickness: 1px; }
+  .plan-status { font-size: 10.5px; color: var(--text-3); white-space: nowrap; line-height: 1.7; }
+  .plan-row.in_progress .plan-status { color: var(--c-busy); font-weight: 700; }
+  .plan-row.completed .plan-status { color: var(--c-idle); font-weight: 700; }
   .card .meta .tokens { font-weight: 700; color: var(--accent); background: var(--accent-soft); padding: 0 6px; border-radius: 999px; font-size: 10.5px; line-height: 1.5; font-variant-numeric: tabular-nums; cursor: default; }
   .card .meta .source, .card .meta .terminal { color: var(--text-3); }
   /* 子会话子树：柔和圆角的家族树线。父卡片状态灯向下引出竖干，每个子会话用四分之一圆弧拐入；
@@ -791,6 +823,7 @@
   let groupMode = "project";
   let collapsed = new Set();        // collapsed first-level groups (by group id)
   let subCollapsed = new Set();     // collapsed sub-session subtrees (by parent task id)
+  let planExpanded = new Set();     // expanded Codex plan panels (by task id); default collapsed
   let connected = false;   // 首次成功拿到快照前，列表区显示"连接中"
   let refreshTimer = null;
   let usageTimer = null;
@@ -810,6 +843,8 @@
   // sub-session badge: fork glyph + collapse chevron
   const SUBFORK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>`;
   const SUBCHEV = `<svg class="tw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
+  const PLANICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>`;
+  const PLAN_STATUS_TEXT = { pending: "待执行", in_progress: "执行中", completed: "已完成" };
 
   // stable per-group accent color (project name / cli key → palette)
   const GROUP_PALETTE = [
@@ -899,6 +934,21 @@
       if (collapsed.has(id)) collapsed.delete(id);
       else collapsed.add(id);
       render(true);
+      return;
+    }
+    const planToggle = event.target.closest(".plan-chip");
+    if (planToggle) {
+      event.stopPropagation();
+      const taskId = planToggle.closest(".card")?.dataset.taskId;
+      if (taskId) {
+        if (planExpanded.has(taskId)) planExpanded.delete(taskId);
+        else planExpanded.add(taskId);
+        render(true);
+      }
+      return;
+    }
+    if (event.target.closest(".plan-panel")) {
+      event.stopPropagation();
       return;
     }
     // 子会话徽标：展开 / 收起该会话的子会话（不触发卡片聚焦）
@@ -1222,11 +1272,15 @@
           node.appendChild(buildCard(item, {
             childCount: kids.length,
             childLabel: childBadgeLabel(kids),
+            planOpen: planExpanded.has(item.id),
           }));
           if (kids.length) {
             const subtree = document.createElement("div");
             subtree.className = "subtree";
-            kids.forEach(kid => subtree.appendChild(buildCard(kid, { isChild: true })));
+            kids.forEach(kid => subtree.appendChild(buildCard(kid, {
+              isChild: true,
+              planOpen: planExpanded.has(kid.id),
+            })));
             node.appendChild(subtree);
           }
           primaryBody.appendChild(node);
@@ -1283,6 +1337,39 @@
     return `${kids.length} 子会话`;
   }
 
+  function cardPlan(plan) {
+    if (!plan || !Array.isArray(plan.items)) return null;
+    const items = plan.items
+      .map(item => ({
+        step: String(item?.step || "").trim(),
+        status: PLAN_STATUS_TEXT[item?.status] ? item.status : "pending",
+      }))
+      .filter(item => item.step);
+    if (!items.length) return null;
+    const completed = items.filter(item => item.status === "completed").length;
+    const fallbackOpen = items.length - completed;
+    const rawOpen = Number(plan.open);
+    const open = Number.isFinite(rawOpen)
+      ? Math.max(0, Math.min(items.length, rawOpen))
+      : fallbackOpen;
+    return {
+      items,
+      open,
+      total: items.length,
+      completed,
+      explanation: String(plan.explanation || "").trim(),
+    };
+  }
+
+  function planRowHtml(item) {
+    const status = PLAN_STATUS_TEXT[item.status] ? item.status : "pending";
+    return `<div class="plan-row ${escapeAttr(status)}">
+      <span class="plan-mark" aria-hidden="true"></span>
+      <span class="plan-step">${escapeHtml(item.step)}</span>
+      <span class="plan-status">${escapeHtml(PLAN_STATUS_TEXT[status])}</span>
+    </div>`;
+  }
+
   function groupOrder(rows, key) {
     // 分组顺序统一按 key（CLI 名 / 项目名）的字母序，稳定且不随刷新变化。
     return [...new Set(rows.map(row => row[key] || "unknown"))]
@@ -1318,9 +1405,12 @@
   }
 
   function buildCard(item, opts = {}) {
+    const plan = cardPlan(item.plan);
+    const planOpen = !!(plan && opts.planOpen);
     const card = document.createElement("div");
     card.className = "card" + (opts.isChild ? " sub" : "")
-      + ((!opts.isChild && opts.childCount > 0) ? " has-children" : "");
+      + ((!opts.isChild && opts.childCount > 0) ? " has-children" : "")
+      + (planOpen ? " plan-open" : "");
     card.dataset.taskId = item.id;
     if (item.parentId) card.dataset.parentTaskId = item.parentId;
     if (item.virtualType) {
@@ -1341,6 +1431,12 @@
     // 父卡片上标注被它调用的子会话数（如 Claude → MCP codex）；徽标兼作展开/收起开关
     const subsHtml = (opts.childCount > 0)
       ? `<span class="subs" title="展开 / 收起子项">${SUBFORK}${escapeHtml(opts.childLabel || `${opts.childCount} 子会话`)}${SUBCHEV}</span>`
+      : "";
+    const planChipHtml = plan
+      ? `<button type="button" class="plan-chip" aria-expanded="${planOpen ? "true" : "false"}" title="${planOpen ? "收起执行计划" : "展开执行计划"}">${PLANICON}${escapeHtml(`${plan.open} 任务`)}${SUBCHEV}</button>`
+      : "";
+    const planPanelHtml = (plan && planOpen)
+      ? `<div class="plan-panel">${plan.items.map(planRowHtml).join("")}</div>`
       : "";
     // 该会话当前上下文窗口大小（最近一轮的 token 足迹，对齐 Claude Code 的实时计）：K/M
     // 换算后放到右列（原终端名位置），hover 看精确值、累计吞吐与成本
@@ -1365,7 +1461,8 @@
       <div class="body">
         <div class="col-main">
           <div class="title"${item.message ? ` title="${escapeAttr(item.message)}"` : ""}>${escapeHtml(item.title)}</div>
-          <div class="meta">${stateHtml}${timerHtml}${agentsHtml}${subsHtml}</div>
+          <div class="meta">${stateHtml}${timerHtml}${agentsHtml}${subsHtml}${planChipHtml}</div>
+          ${planPanelHtml}
         </div>
         <div class="col-side">
           <div class="ident">${identInner}</div>
@@ -1389,11 +1486,14 @@
       groupMode,
       collapsed: [...collapsed].sort(),
       subCollapsed: [...subCollapsed].sort(),
+      planExpanded: [...planExpanded].sort(),
       tasks: DATA.map(item => [
         item.id, item.src, item.project, item.state, item.statusText,
         item.title, item.message, item.source, item.terminal, item.updatedAt, item.agents, item.parentId,
         item.tokens, item.runningSince, item.backgroundTerminal && item.backgroundTerminal.cmd,
         item.backgroundTerminal && item.backgroundTerminal.count,
+        item.plan && item.plan.open,
+        item.plan && item.plan.items && item.plan.items.map(step => [step.step, step.status]),
       ]),
     });
   }
