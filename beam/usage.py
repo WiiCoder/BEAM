@@ -75,8 +75,16 @@ def load_pricing() -> dict[str, dict[str, float]]:
         except (OSError, json.JSONDecodeError):
             saved = {}
         if isinstance(saved, dict):
+            # Built-in models the user explicitly deleted stay gone; without this
+            # they'd resurrect from DEFAULT_PRICING on every load. "_default" is the
+            # fallback rate for unknown models and can never be removed.
+            removed = saved.get("_removed")
+            if isinstance(removed, list):
+                for model in removed:
+                    if isinstance(model, str) and model != "_default":
+                        merged.pop(model, None)
             for model, rates in saved.items():
-                if not isinstance(rates, dict):
+                if model == "_removed" or not isinstance(rates, dict):
                     continue
                 base = merged.get(model, dict(DEFAULT_PRICING["_default"]))
                 for key in ("input", "output", "cacheWrite", "cacheRead"):
@@ -92,7 +100,8 @@ def save_pricing(rules: dict[str, Any]) -> dict[str, Any]:
     clean: dict[str, dict[str, float]] = {}
     if isinstance(rules, dict):
         for model, rates in rules.items():
-            if not isinstance(rates, dict):
+            model = str(model).strip()
+            if not model or model == "_removed" or not isinstance(rates, dict):
                 continue
             row: dict[str, float] = {}
             for key in ("input", "output", "cacheWrite", "cacheRead"):
@@ -100,8 +109,15 @@ def save_pricing(rules: dict[str, Any]) -> dict[str, Any]:
                 if isinstance(value, (int, float)):
                     row[key] = float(value)
             if row:
-                clean[str(model)] = row
-    path.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
+                clean[model] = row
+    # Built-in models absent from the submitted table were deleted by the user;
+    # record them so load_pricing() won't bring them back. "_default" is never
+    # removable, so it's excluded from this list.
+    removed = [m for m in DEFAULT_PRICING if m != "_default" and m not in clean]
+    payload: dict[str, Any] = dict(clean)
+    if removed:
+        payload["_removed"] = removed
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"saved": len(clean), "message": f"已保存 {len(clean)} 个模型的计费规则"}
 
 
