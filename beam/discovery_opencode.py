@@ -10,8 +10,11 @@ from . import config
 from .discovery_core import (
     DISCOVERY_WINDOW_HOURS,
     MAX_PER_TOOL,
+    clean_title_text,
     discovered_task,
+    is_meaningful_user_prompt,
     parse_epoch,
+    parse_time,
     project_name,
 )
 from .terminal import opencode_live_dirs
@@ -66,7 +69,7 @@ def discover_opencode(now: datetime | None = None) -> list[dict[str, Any]]:
             discovered_task(
                 tool="opencode",
                 task_id=f"session:opencode:{session_id}",
-                title=str(title or f"{project_name(cwd)} · OpenCode session"),
+                title=opencode_title(db_path, str(session_id), title, cwd),
                 cwd=cwd,
                 status=status,
                 message="discovered from OpenCode database",
@@ -75,6 +78,129 @@ def discover_opencode(now: datetime | None = None) -> list[dict[str, Any]]:
             )
         )
     return tasks
+
+
+def opencode_title(db_path: Path, session_id: str, title: Any, cwd: str) -> str:
+    raw_title = str(title or "").strip()
+    if raw_title and not is_default_opencode_title(raw_title):
+        return raw_title
+    prompt_title = opencode_first_user_prompt_title(db_path, session_id)
+    if prompt_title:
+        return prompt_title
+    return f"{project_name(cwd)} · OpenCode session"
+
+
+def is_default_opencode_title(title: Any) -> bool:
+    text = str(title or "").strip()
+    marker = "new session"
+    if not text.lower().startswith(marker):
+        return False
+    suffix = text[len(marker) :].strip()
+    if suffix.startswith("-"):
+        suffix = suffix[1:].strip()
+    return parse_time(suffix) is not None
+
+
+def opencode_first_user_prompt_title(db_path: Path, session_id: str) -> str:
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return ""
+    try:
+        title = opencode_session_input_title(conn, session_id)
+        if title:
+            return title
+        title = opencode_part_title(conn, session_id)
+        if title:
+            return title
+        return opencode_message_title(conn, session_id)
+    finally:
+        conn.close()
+
+
+def opencode_session_input_title(conn: sqlite3.Connection, session_id: str) -> str:
+    try:
+        rows = conn.execute(
+            """
+            select prompt
+            from session_input
+            where session_id = ?
+            order by time_created asc
+            limit 20
+            """,
+            (session_id,),
+        ).fetchall()
+    except sqlite3.Error:
+        return ""
+    for (prompt,) in rows:
+        title = clean_prompt_title(prompt)
+        if title:
+            return title
+    return ""
+
+
+def opencode_part_title(conn: sqlite3.Connection, session_id: str) -> str:
+    try:
+        rows = conn.execute(
+            """
+            select m.data, p.data
+            from message m
+            join part p on p.message_id = m.id and p.session_id = m.session_id
+            where m.session_id = ?
+            order by m.time_created asc, p.time_created asc
+            limit 80
+            """,
+            (session_id,),
+        ).fetchall()
+    except sqlite3.Error:
+        return ""
+    for message_data, part_data in rows:
+        message = json_object(message_data)
+        if message.get("role") != "user":
+            continue
+        title = clean_prompt_title(json_object(part_data))
+        if title:
+            return title
+    return ""
+
+
+def opencode_message_title(conn: sqlite3.Connection, session_id: str) -> str:
+    try:
+        rows = conn.execute(
+            """
+            select data
+            from message
+            where session_id = ?
+            order by time_created asc
+            limit 20
+            """,
+            (session_id,),
+        ).fetchall()
+    except sqlite3.Error:
+        return ""
+    for (message_data,) in rows:
+        message = json_object(message_data)
+        if message.get("role") != "user":
+            continue
+        title = clean_prompt_title(message)
+        if title:
+            return title
+    return ""
+
+
+def clean_prompt_title(value: Any) -> str:
+    title = clean_title_text(value)
+    if not is_meaningful_user_prompt(title):
+        return ""
+    return title
+
+
+def json_object(value: Any) -> dict[str, Any]:
+    try:
+        parsed = json.loads(value) if isinstance(value, str) else {}
+    except json.JSONDecodeError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def dir_has_live_opencode(directory: str, live_dirs: set[str]) -> bool:
